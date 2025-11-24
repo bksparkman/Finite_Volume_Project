@@ -14,7 +14,7 @@ output/
 output/
 run*/ 
 *.plt
-*.dat
+
 
 # Editor files
 *.asv   # MATLAB autosave
