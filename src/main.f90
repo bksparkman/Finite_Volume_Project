@@ -46,15 +46,15 @@ program FVM_Project
     T0      = P0 / (r0 * 287)
     M       = 2.5d0
 
-    gridflag = 2
+    gridflag = 1
     ! 1 for rectangular, uniform grid
     ! 2 for Ramp
     ! 3 for Cylinder
     probflag = 0
     
     time    = 0.0d0
-    CFL     = 0.8d0
-    nstop   = 1000
+    CFL     = 0.5d0
+    nstop   = 1900
 
     if (gridflag == 1) then
         print *, 'calling square grid'
