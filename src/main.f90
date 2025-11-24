@@ -12,7 +12,7 @@ program FVM_Project
     type(FaceType)       :: face
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
-    integer              :: Nx=100, Ny=25, nc
+    integer              :: Nx=10, Ny=5, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -46,15 +46,15 @@ program FVM_Project
     T0      = P0 / (r0 * 287)
     M       = 2.5d0
 
-    gridflag = 1
+    gridflag = 3
     ! 1 for rectangular, uniform grid
     ! 2 for Ramp
     ! 3 for Cylinder
-    probflag = 0
+    probflag = 1
     
     time    = 0.0d0
     CFL     = 0.5d0
-    nstop   = 1900
+    nstop   = 40
 
     if (gridflag == 1) then
         print *, 'calling square grid'
@@ -64,7 +64,7 @@ program FVM_Project
         open(11, file='square_gridcc.dat', status='replace', action='write')
     elseif (gridflag == 2) then
         gridfile    = 'ramp_grid.dat'
-        call ramp_grid(grid, face, Nx, Ny, Lx, Ly, rampangle, ftype_i, ftype_j, zn_i, zn_j)
+        call ramp_grid(grid, Nx, Ny, Lx, Ly, rampangle, ftype_i, ftype_j, zn_i, zn_j)
         open(10, file='ramp_grid.dat', status='replace', action='write')
         open(11, file='ramp_gridcc.dat', status='replace', action='write')
     elseif (gridflag == 3) then
@@ -124,6 +124,8 @@ program FVM_Project
         call initialize_SS(ugrid, U, r0, P0, gamma)
     elseif (probflag .eq. 1) then
         call initialize_Ramp(ugrid, U, r0, P0, gamma, M) 
+    elseif (probflag .eq. 2) then
+        call initialize_cyl(ugrid, U, r0, P0, gamma, M) 
     end if
 
     call write_U(ugrid, U, 'U_init.dat')

@@ -130,44 +130,14 @@ contains
                 end if
             end do
         end do
-
-        ! ! Face zones
-        ! grid%zn = 0
-        ! grid%zn(1,:)     = 1  ! Left boundary = wall
-        ! grid%zn(Nx+1,:)  = 2  ! Right boundary = outflow
-        ! grid%zn(:,1)     = 3  ! Bottom boundary = wall
-        ! grid%zn(:,Ny+1)  = 4  ! Top boundary = symmetry
-
-        ! ! Face types
-        ! grid%ftype = 0
-        ! grid%ftype(1,:)     = 1  ! All are no penetration slip walls
-        ! grid%ftype(Nx+1,:)  = 1  ! 
-        ! grid%ftype(:,1)     = 1  ! 
-        ! grid%ftype(:,Ny+1)  = 1  ! 
-
-        !-------------------------------------
-        ! Write face types to file
-        !-------------------------------------
-        ! open(20, file='facezones.dat', status='replace', action='write')
-        ! do j = 1, Ny+1
-        !     do i = 1, Nx+1
-        !         write(20, '(I4)', advance='no') grid%ftype(i,j)
-        !     end do
-        !     write(20,*)
-        ! end do
-        ! close(20)
-
-        ! print *, 'Face types written to facetypes.dat'
-
         print *, 'Square grid generated: ', Nx, ' x ', Ny
     end subroutine square_grid
 
     !====================
     ! Ramp grid (bottom wall with a ramp)
     !====================
-    subroutine ramp_grid(grid, face, Nx, Ny, Lx, Ly, ramp_angle, ftype_i, ftype_j, zn_i, zn_j)
+    subroutine ramp_grid(grid, Nx, Ny, Lx, Ly, ramp_angle, ftype_i, ftype_j, zn_i, zn_j)
         type(GridType), intent(out) :: grid
-        type(FaceType), intent(out) :: face
         integer, intent(in) :: Nx, Ny
         real(8), intent(in) :: Lx, Ly, ramp_angle
         real(8) :: dx, dy, rs, re, rampslope, rampmaxh
@@ -277,34 +247,6 @@ contains
                 end if
             end do
         end do
-
-        ! ! Face zones
-        ! grid%zn = 0
-        ! grid%zn(1,:)     = 1  ! Left boundary = wall
-        ! grid%zn(Nx+1,:)  = 2  ! Right boundary = outflow
-        ! grid%zn(:,1)     = 3  ! Bottom boundary = wall
-        ! grid%zn(:,Ny+1)  = 4  ! Top boundary = symmetry
-
-        ! ! Face types
-        ! grid%ftype = 0
-        ! grid%ftype(1,:)     = 2  ! Inflow
-        ! grid%ftype(Nx+1,:)  = 3  ! 
-        ! grid%ftype(:,1)     = 1  ! 
-        ! grid%ftype(:,Ny+1)  = 1  ! 
-        !     !-------------------------------------
-        ! ! Write face types to file
-        ! !-------------------------------------
-        ! open(20, file='facetypes.dat', status='replace', action='write')
-        ! do j = 1, Ny+1
-        !     do i = 1, Nx+1
-        !         write(20, '(I4)', advance='no') grid%ftype(i,j)
-        !     end do
-        !     write(20,*)
-        ! end do
-        ! close(20)
-
-        ! print *, 'Face types written to facetypes.dat'
-
         print *, 'Ramp grid generated: ', Nx, ' x ', Ny, ' ramp angle =', ramp_angle
     end subroutine ramp_grid
 
@@ -431,33 +373,36 @@ contains
             end do
         end do
 
-        ! ! Face types: keep the same layout as square_grid/ramp_grid
-        ! grid%zn = 0
-        ! grid%zn(1,:)     = 1  ! left boundary (theta = -theta_half)
-        ! grid%zn(Nx+1,:)  = 2  ! right boundary (theta = +theta_half)
-        ! grid%zn(:,1)     = 3  ! bottom = inner wall (cylinder)
-        ! grid%zn(:,Ny+1)  = 4  ! top = outer farfield
+                ! Set up zones and facetypes for square
+        do j = 1, Ny
+            do i = 1, Nx+1
+                if (i == 1) then
+                    zn_i(i,j)    = 1      ! left boundary
+                    ftype_i(i,j) = 3      ! Inflow
+                else if (i == Nx+1) then
+                    zn_i(i,j)    = 2      ! right boundary
+                    ftype_i(i,j) = 3      ! Supersonic outflow
+                else
+                    zn_i(i,j)    = 0
+                    ftype_i(i,j) = 0
+                end if
+            end do
+        end do
 
-        ! ! Face types
-        ! grid%ftype = 0
-        ! grid%ftype(1,:)     = 1  ! All are no penetration slip walls
-        ! grid%ftype(Nx+1,:)  = 1  ! 
-        ! grid%ftype(:,1)     = 1  ! 
-        ! grid%ftype(:,Ny+1)  = 2  ! Inflow
-
-
-
-        ! !-------------------------------------
-        ! ! Write face types to file (same behavior as other generators)
-        ! !-------------------------------------
-        ! open(20, file='facetypes.dat', status='replace', action='write')
-        ! do j = 1, Ny+1
-        !     do i = 1, Nx+1
-        !         write(20, '(I4)', advance='no') grid%ftype(i,j)
-        !     end do
-        !     write(20,*)
-        ! end do
-        ! close(20)
+        do j = 1, Ny+1
+            do i = 1, Nx
+                if (j == 1) then
+                    zn_j(i,j)    = 3      ! bottom boundary
+                    ftype_j(i,j) = 1
+                else if (j == Ny+1) then
+                    zn_j(i,j)    = 4      ! top boundary
+                    ftype_j(i,j) = 2
+                else
+                    zn_j(i,j)    = 0
+                    ftype_j(i,j) = 0
+                end if
+            end do
+        end do
 
         ! print *, 'Face types written to facetypes.dat'
         print *, 'Cylinder/elliptical grid generated: ', Nx, ' x ', Ny, ' inner R =', R, &
@@ -765,7 +710,4 @@ contains
         end do 
         close(23)
     end subroutine
-
-    
-
 end module makegrid

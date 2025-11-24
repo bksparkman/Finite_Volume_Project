@@ -11,7 +11,7 @@ module TwoD_SS
         type(FaceConn), intent(in)  :: fconn
         real(8), intent(in)         :: U(4, ugrid%nc), gamma, M
         real(8), intent(out)        :: Ug(4, ugrid%nf)
-        integer                     :: i, nif, nf, ng, CL, CR
+        integer                     :: i, nif, nf, ng, CL, CR, num_ghosts
         real(8)                     :: nx, ny, Ucl(4), r, uvel, vvel, E, P, c, un, uR, vR, u_in
         real(8)                     :: r0, P0, T0
 
@@ -20,6 +20,7 @@ module TwoD_SS
         ng  = ugrid%ng
 
         Ug(:,:) = 0.0d0
+        num_ghosts = 0
         ! Loop through all boundary faces
         do i = nif+1, nf
             ! --- Unpack CL state ---
@@ -38,15 +39,30 @@ module TwoD_SS
 
             un = uvel*nx + vvel*ny   ! normal velocity
 
-            if (face%ftype(i) == 1) then
+            ! debug prints (temporary)
+            if (i .lt. nif+10 .and. face%ftype(i) == 1) then
+                print '(A,I4,2F12.6,2F12.6,2F12.6)', 'face=', i, ' fcx,fcy=', face%fcx(i), face%fcy(i), &
+                    ' nx,ny=', nx, ny, ' uvel,vvel=', uvel, vvel
+                print '(A,F12.6)', 'un =', un
+            end if
+
+            if (face%ftype(i) .ne. 0) then
+                if (i == nf) then
+                    print *, 'ng is ', ng, 'while num_ghosts of type 1 is', num_ghosts
+                end if
+            end if
+
+            if (face%ftype(i) == 1) then                
                 ! Wall
                 ! Slip, no-penetration
                 uR = uvel - 2d0*un*nx
                 vR = vvel - 2d0*un*ny
 
+                print *, i, uR, vR
+
                 Ug(1, i) = r
-                Ug(2, i) = r*uR
-                Ug(3, i) = r*vR
+                Ug(2, i) = -r*uR
+                Ug(3, i) = -r*vR
                 Ug(4, i) = E
 
             elseif (face%ftype(i) == 2) then
@@ -290,7 +306,7 @@ module TwoD_SS
             vvel(i) = U(3,i) / r(i)
             velmag(i) = sqrt(uvel(i)**2 + vvel(i)**2)
             E(i) = U(4,i)
-            P(i) = (gamma - 1.0d0) * (E(i) - 0.5d0 * r(i) * velmag(i))
+            P(i) = (gamma - 1.0d0) * (E(i) - 0.5d0 * r(i) * velmag(i)**2)
             c(i) = sqrt(gamma * P(i) / r(i))
             ho(i) = (E(i) + P(i)) / r(i)
         end do
