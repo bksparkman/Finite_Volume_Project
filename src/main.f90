@@ -12,7 +12,11 @@ program FVM_Project
     type(FaceType)       :: face
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
+<<<<<<< HEAD
     integer              :: Nx=10, Ny=5, nc
+=======
+    integer              :: Nx=50, Ny=25, nc
+>>>>>>> 92ce431 (Sod shock tube works, still have issues with ramp. Added initialization subroutine for cylinder.)
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -53,8 +57,13 @@ program FVM_Project
     probflag = 1
     
     time    = 0.0d0
+<<<<<<< HEAD
     CFL     = 0.5d0
     nstop   = 40
+=======
+    CFL     = 0.8d0
+    nstop   = 600
+>>>>>>> 92ce431 (Sod shock tube works, still have issues with ramp. Added initialization subroutine for cylinder.)
 
     if (gridflag == 1) then
         print *, 'calling square grid'
@@ -125,6 +134,10 @@ program FVM_Project
     elseif (probflag .eq. 1) then
         call initialize_Ramp(ugrid, U, r0, P0, gamma, M) 
     elseif (probflag .eq. 2) then
+<<<<<<< HEAD
+=======
+        ! Effectively the same as ramp but with cylinder
+>>>>>>> 92ce431 (Sod shock tube works, still have issues with ramp. Added initialization subroutine for cylinder.)
         call initialize_cyl(ugrid, U, r0, P0, gamma, M) 
     end if
 

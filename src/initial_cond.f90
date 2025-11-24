@@ -75,7 +75,14 @@ module initial_cond
         real(8) :: r(ugrid%nc), P(ugrid%nc), uvel(ugrid%nc), vvel(ugrid%nc), velmag(ugrid%nc), c(ugrid%nc), E(ugrid%nc), x(ugrid%nc)
         integer :: i, nc
 
+<<<<<<< HEAD
         ! Cylinder
+=======
+        x(:) = ugrid%xce(1,:)
+        nc   = ugrid%nc
+
+        ! Ramp
+>>>>>>> 92ce431 (Sod shock tube works, still have issues with ramp. Added initialization subroutine for cylinder.)
         do i = 1, nc
             r(i) = r0
             P(i) = P0
