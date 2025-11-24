@@ -1,7 +1,14 @@
-# Build artifacts
+# Fortran build artifacts
 *.o
 *.mod
+*.smod
 *.exe
+*.out
+
+# Build directories
+build/
+output/
+
 
 # Output folders
 output/

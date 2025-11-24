@@ -1,0 +1,335 @@
+module TwoD_SS
+    use makegrid          ! <-- gives UGridType, FaceType, FaceConn
+    use initial_cond
+    implicit none
+
+    contains
+
+    subroutine makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
+        type(UGridType), intent(in) :: ugrid
+        type(FaceType), intent(in)  :: face
+        type(FaceConn), intent(in)  :: fconn
+        real(8), intent(in)         :: U(4, ugrid%nc), gamma, M
+        real(8), intent(out)        :: Ug(4, ugrid%nf)
+        integer                     :: i, nif, nf, ng, CL, CR
+        real(8)                     :: nx, ny, Ucl(4), r, uvel, vvel, E, P, c, un, uR, vR, u_in
+        real(8)                     :: r0, P0, T0
+
+        nf  = ugrid%nf
+        nif = ugrid%nif
+        ng  = ugrid%ng
+
+        Ug(:,:) = 0.0d0
+        ! Loop through all boundary faces
+        do i = nif+1, nf
+            ! --- Unpack CL state ---
+            nx = face%nx(i)
+            ny = face%ny(i)
+            CL = fconn%CL(i)
+            CR = fconn%CR(i)
+            Ucl(:) = U(:, CL)
+
+            r = Ucl(1)
+            uvel = Ucl(2)/r
+            vvel = Ucl(3)/r
+            E = Ucl(4)
+            P = (gamma-1d0)*(E - 0.5d0*r*(uvel*uvel + vvel*vvel))
+            c = sqrt(gamma*P / r)
+
+            un = uvel*nx + vvel*ny   ! normal velocity
+
+            if (face%ftype(i) == 1) then
+                ! Wall
+                ! Slip, no-penetration
+                uR = uvel - 2d0*un*nx
+                vR = vvel - 2d0*un*ny
+
+                Ug(1, i) = r
+                Ug(2, i) = r*uR
+                Ug(3, i) = r*vR
+                Ug(4, i) = E
+
+            elseif (face%ftype(i) == 2) then
+                ! Inlet
+                u_in = M * sqrt(gamma * P0 / r0)
+
+                Ug(1, i) = r0
+                Ug(2, i) = r0 * u_in
+                Ug(3, i) = 0.0d0
+                Ug(4, i) = P0 / (gamma - 1) + 0.5 * r0 * u_in*u_in
+            elseif (face%ftype(i) == 3) then
+                Ug(:,i)  = Ucl(:)
+            end if
+            
+        end do
+
+    end subroutine
+
+    !----------------------------------------------------------------
+    ! MSW1: compute face fluxes for all faces and return F(:,f) for f = 1..nf
+    ! This is the routine you can call from the main program.
+    ! Inputs:
+    !   U(4,nc)   - conserved variables per cell (nc = ugrid%nc)
+    !   gamma     - gas constant
+    !   ugrid     - contains vol, xce etc (used for sizes)
+    !   face      - face geometry (Sf, nx, ny, ftype)
+    !   fconn     - face connectivity (CL, CR)
+    ! Output:
+    !   F(4,nf)   - face flux vector (already multiplied by face%Sf(f))
+    subroutine MSW1(U, gamma, ugrid, face, fconn, F, M, Ug)
+        implicit none
+        type(UGridType), intent(in) :: ugrid
+        type(FaceType), intent(in)  :: face
+        type(FaceConn), intent(in)  :: fconn
+        real(8), intent(inout)      :: U(4, ugrid%nc)
+        real(8), intent(in)         :: gamma, M, Ug(4, ugrid%nf)
+        real(8), intent(out)        :: F(4, ugrid%nf)
+
+        real(8) ::  Ubl(4, ugrid%nf), Ubr(4,ugrid%nf), r(ugrid%nc), uvel(ugrid%nc), vvel(ugrid%nc), velmag(ugrid%nc)
+        real(8) ::  E(ugrid%nc), P(ugrid%nc), c(ugrid%nc), ho(ugrid%nc), pgrad(ugrid%nf)
+        real(8), allocatable :: Ap(:,:), Am(:,:), wt(:)
+
+        ! Important for matrix construction
+        real(8) :: lam, lp, lm, lt, lh, eps, unL, unR, nx, ny, Ucl(4), Ucr(4)
+        real(8) :: rL, uvelL, vvelL, velmagL, EL, PL, c_soundL, hoL
+        real(8) :: rR, uvelR, vvelR, velmagR, ER, PR, c_soundR, hoR
+
+        ! Ghost cell values 
+        real(8) :: rg, uvelg, vvelg, velmagg, Eg, Pg, cg, hog
+        ! Integers
+        integer :: i, nc, nf, CL, CR
+        
+        eps = 1.0d-8
+
+        nc = ugrid%nc
+        nf = ugrid%nf
+
+        allocate(Ap(4,4), Am(4,4), wt(ugrid%nf))
+
+        F(:,:) = 0.0d0
+
+        ! Unwrap Primitives for blending
+        do i = 1, nc
+            r(i) = U(1,i)
+            uvel(i) = U(2,i) / r(i)
+            vvel(i) = U(3,i) / r(i)
+            velmag(i) = sqrt(uvel(i)**2 + vvel(i)**2)
+            E(i) = U(4,i)
+            P(i) = (gamma - 1.0d0) * (E(i) - 0.5d0 * r(i) * velmag(i)**2)
+            c(i) = sqrt(gamma*P(i) / r(i))
+            ho(i) = (E(i) + P(i)) / r(i)
+        end do
+
+        wt(:) = 0.0d0
+
+        do i = 1, nf
+            nx = face%nx(i)
+            ny = face%ny(i)
+            CL = fconn%CL(i)
+            CR = fconn%CR(i)
+
+            ! Need to conditionally loop through faces to see if right cell exists
+            ! Pressure Gradient for Weighting
+            if (face%ftype(i) .eq. 0) then
+                pgrad(i) = (P(CR) - P(CL)) / min(P(CR), P(CL))
+            elseif (face%ftype(i) .ne. 0) then
+                Ucr(:) = Ug(:,i)
+                ! print *, 'Density at face', i, 'is' , Ucr(1)
+
+                rg = Ucr(1)
+                uvelg = Ucr(2) / rg
+                vvelg = Ucr(3) / rg
+                velmagg = sqrt(uvelg**2 + vvelg**2)
+                Eg = Ucr(4)
+                Pg = (gamma - 1.0d0) * (Eg - 0.5d0 * rg * velmagg**2)
+                cg = sqrt(gamma*Pg / rg)
+                hog = (Eg + Pg) / rg
+                pgrad(i) = (Pg - P(CL)) / min(Pg, P(CL))
+            end if
+
+            ! Get weight for every face
+            wt(i) = 1.0d0 / (1.0d0 + pgrad(i)**2)
+            
+
+            ! Blend Variables for Jacobians
+            ! ----- blended left state for Jacobian A+ -----
+            if (face%ftype(i) .eq. 0) then
+                ! CR valid
+                Ubl(:,i) = wt(i) * (U(:,CR) + U(:,CL)) / 2.0d0 + (1.0d0 - wt(i)) * U(:,CL)
+            else
+                ! use ghost for the right state in averaging
+                Ubl(:,i) = wt(i) * (Ug(:,i) + U(:,CL)) / 2.0d0 + (1.0d0 - wt(i)) * U(:,CL)
+            end if
+            
+            ! Unpack again with blended values
+            rL = Ubl(1,i)
+            uvelL = Ubl(2,i) / rL
+            vvelL = Ubl(3,i) / rL
+            velmagL = sqrt(uvelL**2 + vvelL**2)
+            EL = Ubl(4,i)
+            PL = (gamma - 1.0d0) * (EL - 0.5d0 * rL * velmagL**2)
+            c_soundL = sqrt(gamma * PL / rL)
+            hoL = (EL + PL) / rL
+
+            unL = uvelL * nx + vvelL * ny
+
+            ! ===============================
+            !   Compute eigenvalues (+ branch)
+            ! ===============================
+            lam = 0.5d0 * (unL        + sqrt(unL**2        + eps**2))
+            lp  = 0.5d0 * (unL + c_soundL + sqrt((unL+c_soundL)**2 + eps**2))
+            lm  = 0.5d0 * (unL - c_soundL + sqrt((unL-c_soundL)**2 + eps**2))
+            lt  = 0.5d0 * (lp - lm)
+            lh  = 0.5d0 * (lp + lm - 2.0d0 * lam)
+            
+            call SWJacobians(lam, lh, lt, uvelL, vvelL, c_soundL, hoL, gamma, Ap(:,:), nx, ny)
+
+            ! Conditionally get right state.
+            if (face%ftype(i) .eq. 0) then
+                Ucr(:) = U(:,CR)
+            elseif (face%ftype(i) .ne. 0) then
+                Ucr(:) = Ug(:,i)
+            end if
+
+            ! Need different blended variables for A_ * Ui+1 = F+
+            Ubr(:,i) = wt(i) * (Ucr(:) + U(:,CL)) / 2 + (1 - wt(i)) * Ucr(:)
+            
+            ! Unpack again with blended values
+            rR = Ubr(1,i)
+            uvelR = Ubr(2,i) / rR
+            vvelR = Ubr(3,i) / rR
+            velmagR = sqrt(uvelR**2 + vvelR**2)
+            ER = Ubr(4,i)
+            PR = (gamma - 1.0d0) * (ER - 0.5d0 * rR * velmagR**2)
+            c_soundR = sqrt(gamma * PR / rR)
+            hoR = (ER + PR) / rR
+
+            unR = uvelR * nx + vvelR * ny
+            
+            ! Now need to do right cells
+            ! ===============================
+            !   Compute eigenvalues (− branch)
+            ! ===============================
+            lam = 0.5d0 * (unR            - sqrt(unR**2         + eps**2))
+            lp  = 0.5d0 * (unR + c_soundR - sqrt((unR+c_soundR)**2 + eps**2))
+            lm  = 0.5d0 * (unR - c_soundR - sqrt((unR-c_soundR)**2 + eps**2))
+            lt  = 0.5d0 * (lp - lm)
+            lh  = 0.5d0 * (lp + lm - 2.0d0 * lam)
+
+            call SWJacobians(lam, lh, lt, uvelR, vvelR, c_soundR, hoR, gamma, Am(:,:), nx, ny)
+
+            F(:,i) = (matmul(Ap(:,:), U(:,CL)) + matmul(Am(:,:), Ucr(:)))
+        end do
+
+        deallocate(Ap, Am, wt)
+
+    end subroutine
+
+    subroutine SWJacobians(lam, lh, lt, uvel, vvel, c, ho, gamma, A, nx, ny)
+        implicit none
+        real(8), intent(in)  :: lam, lh, lt, uvel, vvel, c, ho, gamma
+        real(8), intent(in)  :: nx, ny          ! FACE NORMALS, NOT NUMBERS OF CELLS
+        real(8), intent(out) :: A(4,4)
+        real(8) :: un
+        real(8) :: term1l(4,1), term1r(1,4)
+        real(8) :: term2l(4,1), term2r(1,4), id(4,4)
+        integer :: i
+
+        ! MAKE SURE NX AND NY CALLED HERE REFER TO FACE NORMALS
+
+        un = uvel*nx + vvel*ny   ! normal velocity
+        !print *, c
+        
+        ! Construct Matrices
+        term1l(1,1) = (lh) / (c**2)
+        term1l(2,1) = (uvel * lh + c * nx * lt) / (c**2)       ! Extend this to get to 3-D
+        term1l(3,1) = (vvel * lh + c * ny * lt) / (c**2)       ! Extend this to get to 3-D
+        term1l(4,1) = (ho * lh + uvel * c * lt) / (c**2)
+
+        ! First term, second matrix for multiplication.
+        ! NOT CONFIDENT HERE
+        term1r(1,1) = (gamma - 1.0d0) * (0.5d0 * (uvel**2+vvel**2))
+        term1r(1,2) = -uvel * (gamma - 1.0d0)
+        term1r(1,3) = -vvel * (gamma - 1.0d0)
+        term1r(1,4) = (gamma - 1.0d0)
+
+        ! Second term, first matrix
+        term2l(1,1) = lt / c
+        term2l(2,1) = uvel * lt / c + nx * lh
+        term2l(3,1) = vvel * lt / c + ny * lh
+        term2l(4,1) = ho * lt / c   + un * lh
+
+        ! Second term, second matrix
+        term2r(1,1) = -un
+        term2r(1,2) = nx
+        term2r(1,3) = ny
+        term2r(1,4) = 0.0d0
+
+        id = 0.0d0
+        do i = 1,4
+            id(i,i) = 1.0d0
+        end do
+
+        A(:,:) = matmul(term1l, term1r) + matmul(term2l, term2r) + lam * id(:,:)
+        
+    end subroutine
+
+    subroutine cons2prim(U, gamma, ugrid, face, r, uvel, vvel, velmag, E, P, c, ho)
+        implicit none
+        type(UGridType), intent(in) :: ugrid
+        type(FaceType), intent(in)  :: face
+        real(8), intent(in)  :: U(4,ugrid%nc), gamma
+        real(8), intent(out) :: r(ugrid%nc), uvel(ugrid%nc), vvel(ugrid%nc), velmag(ugrid%nc), E(ugrid%nc), P(ugrid%nc), c(ugrid%nc), ho(ugrid%nc)
+        integer :: i, nc
+
+        nc = ugrid%nc
+
+        do i = 1, nc
+            r(i) = U(1,i)
+            uvel(i) = U(2,i) / r(i)
+            vvel(i) = U(3,i) / r(i)
+            velmag(i) = sqrt(uvel(i)**2 + vvel(i)**2)
+            E(i) = U(4,i)
+            P(i) = (gamma - 1.0d0) * (E(i) - 0.5d0 * r(i) * velmag(i))
+            c(i) = sqrt(gamma * P(i) / r(i))
+            ho(i) = (E(i) + P(i)) / r(i)
+        end do
+
+    end subroutine
+
+    subroutine Limiter(ugrid, U, phi, limflag)
+        implicit none
+        type(UGridType), intent(in) :: ugrid
+        real(8), intent(in) :: U(4, ugrid%nc)
+        real(8), intent(out) :: phi(ugrid%nf)
+        real(8) :: rlim, r(ugrid%nc), uvel(ugrid%nc)
+        integer, intent(in) :: limflag
+        integer :: i, nc, nf
+
+        nc = ugrid%nc
+        nf = ugrid%nf
+
+        do i = 1, nc
+            r(i) = U(1,i)
+            uvel(i) = U(2,i) / r(i)
+        end do
+
+        ! NEED TO ADD SOME MAPPING FOR GHOST STATES AND THINGS?
+        phi(:) = 0.0d0
+        do i = 2, ugrid%nf
+            rlim = (uvel(i) - uvel(i-1)) / (uvel(i+1) - uvel(i))
+            if (limflag == 1) then
+                ! minmod
+                phi(i) = max(0.0d0, min(1.0d0,rlim))
+            elseif (limflag == 2) then
+                ! van Leer
+                phi(i) = (rlim + abs(rlim)) / (1 + abs(rlim))
+            elseif (limflag == 3) then
+                ! SuperBee
+                phi(i) = max(0.0d0, min(2*rlim, 1.0d0), min(rlim, 2.0d0))
+            end if
+        end do
+
+    end subroutine
+
+end module TwoD_SS
