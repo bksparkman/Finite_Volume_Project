@@ -1,0 +1,19 @@
+# Build artifacts
+*.o
+*.mod
+*.exe
+
+# Output folders
+output/
+run*/ 
+*.plt
+*.dat
+
+# Editor files
+*.asv   # MATLAB autosave
+*.tmp
+*.log
+
+# Windows/VSCode noise
+Thumbs.db
+.vscode/
