@@ -54,12 +54,6 @@ module TwoD_SS
                 Ug(3, i) = r*vR
                 Ug(4, i) = P/(gamma-1d0) + 0.5d0*r*(uR*uR + vR*vR)
 
-                ! ! write debug info
-                ! write(99,'(A,I4,A,4E15.6)') 'Face ', i, ': Ucl=', Ucl(:)
-                ! write(99,'(A,I4,A,4E15.6)') 'Face ', i, ': Ug= ', Ug(:,i)
-                ! write(99,'(A,I4,A,3E15.6)') 'Face ', i, ': uvel, vvel, un =', uvel, vvel, un
-                ! write(99,'(A,I4,A,3E15.6)') 'Face ', i, ': uR, vR, Pg =', uR, vR, P
-
             elseif (face%ftype(i) == 2) then
                 ! Inlet (unchanged) -- make sure r0,P0 are set
                 u_in = M * sqrt(gamma * P0 / r0)
@@ -74,32 +68,40 @@ module TwoD_SS
         end do
     end subroutine
 
-    subroutine MUSCL(U, gamma, ugrid, face, fconn, F, M, Ug)
-        implicit none
-        type(UGridType), intent(in) :: ugrid
-        type(FaceType), intent(in)  :: face
-        type(FaceConn), intent(in)  :: fconn
-        real(8), intent(inout)      :: U(4, ugrid%nc)
-        real(8), intent(in)         :: gamma, M
-        real(8), intent(out)        :: F(4, ugrid%nf)
-        real(8)                     :: phi(ugrid%nc), nx, ny, Ug(4, ugrid%ng)
-        integer:: i, nc, nf, CL, CR, limflag
+    ! subroutine MUSCL(U, gamma, ugrid, face, cconn, fconn, F, M, Ug)
+    !     implicit none
+    !     type(UGridType), intent(in) :: ugrid
+    !     type(FaceType), intent(in)  :: face
+    !     type(FaceConn), intent(in)  :: fconn
+    !     real(8), intent(inout)      :: U(4, ugrid%nc)
+    !     real(8), intent(in)         :: gamma, M
+    !     real(8), intent(out)        :: F(4, ugrid%nf)
+    !     real(8)                     :: phi(ugrid%nc), nx, ny, Ug(4, ugrid%ng)
+    !     integer:: i, nc, nf, CL, CR, limflag
 
-        ! For now, just call MSW1
-        call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug)
+    !     nc = ugrid%nc
+    !     ! Allocate arrays for reconstructed interface states
+    !     ! allocate(UL(3, N-1), UR(3, N-1))
+    !     ! allocate(FL(3, N-1), FR(3, N-1))
+    !     allocate(phi(4, nc))
 
-        call Limiter(ugrid, U, Ug, phi, limflag)
+    !     ! For now, just call MSW1
+    !     call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug)
 
-        do i = 1, ugrid%nf
-            nx = face%nx(i)
-            ny = face%ny(i)
-            CL = fconn%CL(i)
-            CR = fconn%CR(i)
+    !     call Limiter(ugrid, U, Ug, phi, limflag)
+
+    !     ! Reconstruct Left and Right States at each face
+    !     do i = 1, ugrid%nf
             
-            !UL(k, i) = U(k, CL) + 
-        end do
+    !         nx = face%nx(i)
+    !         ny = face%ny(i)
+    !         CL = fconn%CL(i)
+    !         CR = fconn%CR(i)
+            
+    !         !UL(k, i) = U(k, CL) + 
+    !     end do
 
-    end subroutine
+    ! end subroutine
 
     !----------------------------------------------------------------
     ! MSW1: compute face fluxes for all faces and return F(:,f) for f = 1..nf

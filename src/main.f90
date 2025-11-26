@@ -12,7 +12,8 @@ program FVM_Project
     type(FaceType)       :: face
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
-    integer              :: Nx=101, Ny=50, nc
+    type(FaceNeighbors)  :: fneigh
+    integer              :: Nx=50, Ny=25, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -22,6 +23,7 @@ program FVM_Project
     real(8)              :: CFL, time, dt
     real(8)              :: dx
     integer              :: nstop
+    integer              :: output_freq  ! Write output every N iterations
 
     ! Flow Parameters
     real(8)              :: r0, P0, T0, gamma, M
@@ -46,7 +48,7 @@ program FVM_Project
     T0      = P0 / (r0 * 287)
     M       = 2.5d0
 
-    gridflag = 3
+    gridflag = 2
     ! 1 for rectangular, uniform grid
     ! 2 for Ramp
     ! 3 for Cylinder
@@ -56,9 +58,10 @@ program FVM_Project
     ! 2 for Cylinder
     ! Mach numbers set in initialization
     
-    time    = 0.0d0
-    CFL     = 0.9d0
-    nstop   = 50000
+    time        = 0.0d0
+    CFL         = 0.9d0
+    nstop       = 1000
+    output_freq = 50  ! Write output every 50 iterations
 
     if (gridflag == 1) then
         print *, 'calling square grid'
@@ -83,10 +86,6 @@ program FVM_Project
         open(11, file='cyl_gridcc.dat', status='replace', action='write')    
     end if
 
-    !call read_grid(gridfile, Nx, Ny, x, y)
-    !call compute_face_data(x, y, Nx, Ny, ifacefile, jfacefile)
-    !call compute_cell_data(Nx, Ny, x, y, xc, yc, cell_vol, cellfile)
-
     do j = 1, grid%Ny+1
         do i = 1, grid%Nx+1
             write(10, *) grid%x(i,j), grid%y(i,j)
@@ -104,12 +103,13 @@ program FVM_Project
     close(11)
     
     call unwrapgrid(grid, ugrid)
-
     call faceinfo(grid, ugrid, face, zn_i, zn_j, ftype_i, ftype_j)
 
     print *, 'grid unwrapped'
-    call gridconn(grid, ugrid, cconn)
-    call faceconncart(grid, ugrid, face,fconn)
+    call gridconn(grid, ugrid, face, cconn)
+    call faceconncart(grid, ugrid, face, fconn)
+    call cell2cell(ugrid, face, cconn, fconn)
+    call face_neighbors(ugrid, face, fconn, cconn, fneigh)
 
     ! After ugrid is filled in
     allocate(U(4, ugrid%nc))
@@ -130,13 +130,25 @@ program FVM_Project
         M = 2.5d0 
         call initialize_Ramp(ugrid, U, r0, P0, gamma, M)
     elseif (probflag .eq. 2) then
-        ! Effectively the same as ramp but with cylinder
         M = 5.0d0
         call initialize_cyl(ugrid, U, r0, P0, gamma, M) 
     end if
 
-    call write_U(ugrid, U, 'U_init.dat')
+    ! Write initial condition to separate file
     call write_tecplot(ugrid, ugrid%xce(1,:), ugrid%xce(2,:), U, Nx, Ny, 'U_init_tec.dat')
+
+    ! Initialize animation file
+    call tecplot_init('solution_animation.plt')
+    
+    ! Convert conserved to primitive for initial zone
+    call cons2prim(U, gamma, ugrid, face, r, uvel, vvel, velmag, E, P, c, ho)
+    V(1,:) = r
+    V(2,:) = uvel
+    V(3,:) = vvel
+    V(4,:) = P
+    
+    ! Write initial condition as first zone
+    call tecplot_write_zone(ugrid, ugrid%xce(1,:), ugrid%xce(2,:), V, Nx, Ny, time, 0)
 
     print *, 'Number of cells = ', ugrid%nc
     print *, 'Number of faces = ', ugrid%nf
@@ -147,8 +159,8 @@ program FVM_Project
     print *, "Number of cells is ",     nc
 
     print *, "---Beginning Iterations"
-    print *, " Iter           Time              dt             CFL"
-    print *, "-------     ------------     ------------     --------"
+    print *, " Iter           Time              dt             CFL          Residual"
+    print *, "-------     ------------     ------------     --------     ------------"
 
     do i = 1, nstop
         U_old(:,:) = U(:,:)
@@ -158,7 +170,6 @@ program FVM_Project
         time = time + dt
 
         call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug)
-
 
         ! Returns Flux * Face Area. Need to multiply by dt/Vol
         call update_solution(U, F, ugrid, face, fconn, deltaU)
@@ -170,22 +181,44 @@ program FVM_Project
 
         rho_residual_L2(i) = sqrt(sum(rho_residual**2) / real(nc, kind=8))
         
-        print *, i, time, dt, CFL, rho_residual_L2(i)
+        print '(I8,4E17.8)', i, time, dt, CFL, rho_residual_L2(i)
         
-        call cons2prim(U, gamma, ugrid, face, r, uvel, vvel, velmag, E, P, c, ho)
-        V(1,:) = r
-        V(2,:) = uvel
-        V(3,:) = vvel
-        V(4,:) = P
+        ! Write output every output_freq iterations
+        if (mod(i, output_freq) == 0 .or. i == nstop) then
+            call cons2prim(U, gamma, ugrid, face, r, uvel, vvel, velmag, E, P, c, ho)
+            V(1,:) = r
+            V(2,:) = uvel
+            V(3,:) = vvel
+            V(4,:) = P
+            
+            call tecplot_write_zone(ugrid, ugrid%xce(1,:), ugrid%xce(2,:), V, Nx, Ny, time, i)
+            print *, '  --> Output written at iteration ', i
+        end if
         
         if (rho_residual_L2(i) < ((1.0d-6)*rho_residual_L2(1))) then
             print *, 'Converged after ', i, ' iterations.'
+            
+            ! Write final converged solution
+            call cons2prim(U, gamma, ugrid, face, r, uvel, vvel, velmag, E, P, c, ho)
+            V(1,:) = r
+            V(2,:) = uvel
+            V(3,:) = vvel
+            V(4,:) = P
+            call tecplot_write_zone(ugrid, ugrid%xce(1,:), ugrid%xce(2,:), V, Nx, Ny, time, i)
+            
             exit
         end if
 
     end do
 
+    ! Close animation file
+    call tecplot_close()
+    
+    ! Write final solution to separate file as well
     call write_tecplot(ugrid, ugrid%xce(1,:), ugrid%xce(2,:), V, Nx, Ny, 'U_final.dat')
+    
+    print *, 'Simulation complete!'
+    print *, 'Animation file: solution_animation.dat'
+    print *, 'Final solution: U_final.dat'
 
-end program
-
+end program FVM_Project

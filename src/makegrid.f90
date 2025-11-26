@@ -30,13 +30,28 @@ module makegrid
         integer, allocatable :: orig_id(:)
     end type FaceType
 
-    type :: CellConn
-        integer, allocatable :: global_index(:), faceL(:), faceR(:), faceB(:), faceT(:)
+type :: CellConn
+        integer, allocatable :: global_index(:)
+        ! First neighbor faces
+        integer, allocatable :: faceL(:), faceR(:), faceB(:), faceT(:)
+        ! First neighbor cells
+        integer, allocatable :: CL(:), CR(:), CB(:), CT(:)
+        ! Second neighbor faces
+        integer, allocatable :: fLL(:), fRR(:), fBB(:), fTT(:)
+        ! Second neighbor cells
+        integer, allocatable :: CLL(:), CRR(:), CBB(:), CTT(:)
     end type CellConn
 
     type :: FaceConn
         integer, allocatable :: face_index(:), CL(:), CR(:)
     end type FaceConn
+
+    type :: FaceNeighbors
+        ! For each face, store the cells needed for MUSCL reconstruction
+        ! CL, CR are the immediate left/right cells (already in FaceConn)
+        ! CLL, CRR are the second neighbors needed for slope calculation
+        integer, allocatable :: face_index(:), CL(:), CR(:), CLL(:), CRR(:)  ! (nf): second neighbors
+    end type FaceNeighbors
 
 contains
 
@@ -618,46 +633,234 @@ contains
     end subroutine faceinfo
 
 
-    subroutine gridconn(grid, ugrid, cconn)
+    subroutine gridconn(grid, ugrid, face, cconn)
         implicit none
         type(GridType), intent(in)  :: grid
         type(UGridType), intent(in) :: ugrid
+        type(FaceType), intent(in)  :: face
         type(CellConn), intent(out) :: cconn
-        integer :: Nx, Ny, nc, i
+        integer :: Nx, Ny, nc, nf, i, orig_id, sorted_id
+        integer, allocatable :: orig_to_sorted(:)
 
         Nx = grid%Nx
         Ny = grid%Ny
         nc = ugrid%nc
+        nf = ugrid%nf
+
+        ! Create reverse mapping: original face ID -> sorted face ID
+        allocate(orig_to_sorted(nf))
+        do sorted_id = 1, nf
+            orig_id = face%orig_id(sorted_id)
+            orig_to_sorted(orig_id) = sorted_id
+        end do
 
         allocate(cconn%global_index(nc), cconn%faceL(nc), cconn%faceR(nc), cconn%faceB(nc), cconn%faceT(nc))
 
-        ! Loop over all cells and store the global face id of all 4 faces. In order, L-R-B-T
+        ! Loop over all cells and store the sorted face IDs of all 4 faces (L-R-B-T)
         do i = 1, nc
             cconn%global_index(i) = i
-            cconn%faceL(i) = (Nx+1) * (ugrid%jc(i) - 1) + ugrid%ic(i)
-            cconn%faceR(i) = cconn%faceL(i) + 1
-            cconn%faceB(i) = (Nx+1) * Ny + (ugrid%jc(i)-1)*Nx + ugrid%ic(i)
-            cconn%faceT(i) = (Nx+1) * Ny + (ugrid%jc(i))*Nx + ugrid%ic(i)
+            
+            ! Compute original face IDs
+            orig_id = (Nx+1) * (ugrid%jc(i) - 1) + ugrid%ic(i)
+            cconn%faceL(i) = orig_to_sorted(orig_id)
+            
+            cconn%faceR(i) = orig_to_sorted(orig_id + 1)
+            
+            orig_id = (Nx+1) * Ny + (ugrid%jc(i)-1)*Nx + ugrid%ic(i)
+            cconn%faceB(i) = orig_to_sorted(orig_id)
+            
+            orig_id = (Nx+1) * Ny + (ugrid%jc(i))*Nx + ugrid%ic(i)
+            cconn%faceT(i) = orig_to_sorted(orig_id)
         end do
 
-        ! ! Also want to loop over all cells and write out the cells to the left/right/bottom/top of the cell based on the face connections
-        ! do i = 1, nc
-        !     Cactive = i
-        !     fR = cconn%faceR(i)
-        !     Cright = face%CR(fR)
-
-        ! end do
-
-
         open(22, file='gridconn.dat', status='replace', action='write')
+        write(22, '(A)') 'Cell  Global_Index  faceL  faceR  faceB  faceT'
         do i = 1, nc
-            write(22, *) i, cconn%global_index(i), &
+            write(22, '(6I8)') i, cconn%global_index(i), &
                 cconn%faceL(i), cconn%faceR(i), &
                 cconn%faceB(i), cconn%faceT(i)
         end do
         close(22)
+        
+        deallocate(orig_to_sorted)
 
     end subroutine gridconn
+
+    subroutine cell2cell(ugrid, face, cconn, fconn)
+        implicit none
+        type(UGridType), intent(in)   :: ugrid
+        type(FaceType), intent(in)    :: face
+        type(FaceConn), intent(in)    :: fconn
+        type(CellConn), intent(inout) :: cconn
+        integer :: nc, i, fL, fR, fT, fB
+        integer :: CL, CR, CT, CB, CLL, CRR, CTT, CBB
+        integer :: fLL, fRR, fTT, fBB
+
+        nc = ugrid%nc
+
+        ! Allocate the neighbor arrays
+        allocate(cconn%CL(nc), cconn%CR(nc), cconn%CT(nc), cconn%CB(nc))
+        allocate(cconn%CLL(nc), cconn%CRR(nc), cconn%CTT(nc), cconn%CBB(nc))
+        allocate(cconn%fLL(nc), cconn%fRR(nc), cconn%fTT(nc), cconn%fBB(nc))
+
+        ! Initialize all to -999 (sentinel for non-existent)
+        cconn%CL = -999; cconn%CR = -999; cconn%CT = -999; cconn%CB = -999
+        cconn%CLL = -999; cconn%CRR = -999; cconn%CTT = -999; cconn%CBB = -999
+        cconn%fLL = -999; cconn%fRR = -999; cconn%fTT = -999; cconn%fBB = -999
+
+        ! Loop over all cells and determine neighboring cells
+        do i = 1, nc
+            ! Get the sorted face indices for this cell
+            fL = cconn%faceL(i)
+            fR = cconn%faceR(i)
+            fT = cconn%faceT(i)
+            fB = cconn%faceB(i)
+
+            !========================================
+            ! LEFT NEIGHBOR (CL)
+            !========================================
+            if (face%ftype(fL) /= 0) then
+                ! Boundary face - no left neighbor (or use ghost cell index)
+                CL = fL  ! or could use fL to indicate ghost cell
+                fLL = -999
+                CLL = -999
+            else
+                ! Interior face - current cell should be CR of this face
+                if (fconn%CR(fL) == i) then
+                    CL = fconn%CL(fL)
+                    ! Now get CL's left face and neighbor
+                    fLL = cconn%faceL(CL)
+                    if (face%ftype(fLL) /= 0) then
+                        CLL = fLL  ! CL is on a boundary
+                    else
+                        if (fconn%CR(fLL) == CL) then
+                            CLL = fconn%CL(fLL)
+                        else
+                            CLL = -999  ! Error case
+                        end if
+                    end if
+                else
+                    CL = -999  ! Error: connectivity mismatch
+                    fLL = -999
+                    CLL = -999
+                end if
+            end if
+
+            !========================================
+            ! RIGHT NEIGHBOR (CR)
+            !========================================
+            if (face%ftype(fR) /= 0) then
+                CR = fR
+                fRR = -999
+                CRR = -999
+            else
+                if (fconn%CL(fR) == i) then
+                    CR = fconn%CR(fR)
+                    fRR = cconn%faceR(CR)
+                    if (face%ftype(fRR) /= 0) then
+                        CRR = fRR
+                    else
+                        if (fconn%CL(fRR) == CR) then
+                            CRR = fconn%CR(fRR)
+                        else
+                            CRR = -999
+                        end if
+                    end if
+                else
+                    CR = -999
+                    fRR = -999
+                    CRR = -999
+                end if
+            end if
+
+            !========================================
+            ! BOTTOM NEIGHBOR (CB)
+            !========================================
+            if (face%ftype(fB) /= 0) then
+                CB = fB
+                fBB = -999
+                CBB = -999
+            else
+                if (fconn%CR(fB) == i) then
+                    CB = fconn%CL(fB)
+                    fBB = cconn%faceB(CB)
+                    if (face%ftype(fBB) /= 0) then
+                        CBB = fBB
+                    else
+                        if (fconn%CR(fBB) == CB) then
+                            CBB = fconn%CL(fBB)
+                        else
+                            CBB = -999
+                        end if
+                    end if
+                else
+                    CB = -999
+                    fBB = -999
+                    CBB = -999
+                end if
+            end if
+
+            !========================================
+            ! TOP NEIGHBOR (CT)
+            !========================================
+            if (face%ftype(fT) /= 0) then
+                CT = fT
+                fTT = -999
+                CTT = -999
+            else
+                if (fconn%CL(fT) == i) then
+                    CT = fconn%CR(fT)
+                    fTT = cconn%faceT(CT)
+                    if (face%ftype(fTT) /= 0) then
+                        CTT = fTT
+                    else
+                        if (fconn%CL(fTT) == CT) then
+                            CTT = fconn%CR(fTT)
+                        else
+                            CTT = -999
+                        end if
+                    end if
+                else
+                    CT = -999
+                    fTT = -999
+                    CTT = -999
+                end if
+            end if
+
+            ! Store in arrays
+            cconn%CL(i)  = CL;   cconn%CR(i) = CR
+            cconn%CT(i)  = CT;   cconn%CB(i) = CB
+            cconn%CLL(i) = CLL; cconn%CRR(i) = CRR
+            cconn%CTT(i) = CTT; cconn%CBB(i) = CBB
+            cconn%fLL(i) = fLL; cconn%fRR(i) = fRR
+            cconn%fTT(i) = fTT; cconn%fBB(i) = fBB
+
+            ! Print diagnostics
+            print *, 'Cell ', i
+            print *, '  faces: L=', fL, ' R=', fR, ' B=', fB, ' T=', fT
+            print *, '  1st neighbors: L=', CL, ' R=', CR, ' B=', CB, ' T=', CT
+            print *, '  2nd faces:     L=', fLL, ' R=', fRR, ' B=', fBB, ' T=', fTT
+            print *, '  2nd neighbors: L=', CLL, ' R=', CRR, ' B=', CBB, ' T=', CTT
+        end do
+
+        ! Write to file with aligned headers and columns
+        open(24, file='cell2cell.dat', status='replace', action='write')
+
+        ! Print header with same column widths as data
+        write(24, ' (A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6,1X,A6)') &
+            'Cell','CL','CR','CT','CB','CLL','CRR','CTT','CBB','fL','fR','fT','fB','fLL','fRR','fTT','fBB'
+
+        ! Data: use I6 for integers, 1 space between columns
+        do i = 1, nc
+            write(24, '(17I7)') i, cconn%CL(i), cconn%CR(i), cconn%CT(i), cconn%CB(i), &
+                                cconn%CLL(i), cconn%CRR(i), cconn%CTT(i), cconn%CBB(i), &
+                                cconn%faceL(i), cconn%faceR(i), cconn%faceT(i), cconn%faceB(i), &
+                                cconn%fLL(i), cconn%fRR(i), cconn%fTT(i), cconn%fBB(i)
+        end do
+
+        close(24)
+
+    end subroutine cell2cell
 
     subroutine faceconncart(grid, ugrid, face, fconn)
         implicit none
@@ -719,4 +922,93 @@ contains
         end do 
         close(23)
     end subroutine
+
+    ! Add this subroutine to compute face-based neighbors for MUSCL
+    subroutine face_neighbors(ugrid, face, fconn, cconn, fneigh)
+        implicit none
+        type(UGridType), intent(in)  :: ugrid
+        type(FaceType), intent(in)   :: face
+        type(FaceConn), intent(in)   :: fconn
+        type(CellConn), intent(in)   :: cconn
+        type(FaceNeighbors), intent(out) :: fneigh
+        
+        integer :: i, nf, CL, CR
+        
+        nf = ugrid%nf
+        
+        ! Allocate ALL arrays in fneigh
+        allocate(fneigh%face_index(nf))
+        allocate(fneigh%CL(nf), fneigh%CR(nf))
+        allocate(fneigh%CLL(nf), fneigh%CRR(nf))
+        
+        ! Initialize to sentinel values
+        fneigh%CLL(:) = -999
+        fneigh%CRR(:) = -999
+        
+        ! For each face, find the second neighbors
+        do i = 1, nf
+            CL = fconn%CL(i)
+            CR = fconn%CR(i)
+
+            fneigh%CL(i) = CL
+            fneigh%CR(i) = CR
+            
+            if (CR == -1) then
+                ! Boundary face - only CL exists
+                ! For MUSCL, we need the neighbor "behind" CL in the direction of the face
+                ! This depends on which face of CL this is
+                
+                ! Find which face of cell CL corresponds to this face
+                if (cconn%faceL(CL) == i) then
+                    ! This is CL's left face, so CLL is CL's left neighbor
+                    fneigh%CLL(i) = cconn%CL(CL)
+                else if (cconn%faceR(CL) == i) then
+                    fneigh%CLL(i) = cconn%CR(CL)
+                else if (cconn%faceB(CL) == i) then
+                    fneigh%CLL(i) = cconn%CB(CL)
+                else if (cconn%faceT(CL) == i) then
+                    fneigh%CLL(i) = cconn%CT(CL)
+                end if
+                
+                ! CRR doesn't exist (boundary)
+                fneigh%CRR(i) = -999
+                
+            else
+                ! Interior face - both CL and CR exist
+                ! Find CLL: the neighbor of CL on the opposite side from CR
+                if (cconn%faceL(CL) == i) then
+                    ! Face i is CL's left face, so we want CL's left neighbor
+                    fneigh%CLL(i) = cconn%CL(CL)
+                else if (cconn%faceR(CL) == i) then
+                    fneigh%CLL(i) = cconn%CR(CL)
+                else if (cconn%faceB(CL) == i) then
+                    fneigh%CLL(i) = cconn%CB(CL)
+                else if (cconn%faceT(CL) == i) then
+                    fneigh%CLL(i) = cconn%CT(CL)
+                end if
+                
+                ! Find CRR: the neighbor of CR on the opposite side from CL
+                if (cconn%faceL(CR) == i) then
+                    fneigh%CRR(i) = cconn%CL(CR)
+                else if (cconn%faceR(CR) == i) then
+                    fneigh%CRR(i) = cconn%CR(CR)
+                else if (cconn%faceB(CR) == i) then
+                    fneigh%CRR(i) = cconn%CB(CR)
+                else if (cconn%faceT(CR) == i) then
+                    fneigh%CRR(i) = cconn%CT(CR)
+                end if
+            end if
+        end do
+        
+        ! Write output for debugging
+        open(25, file='face_neighbors.dat', status='replace', action='write')
+        write(25, '(A)') 'Face   CL    CR    CLL   CRR   ftype'
+        do i = 1, nf
+            write(25, '(6I7)') i, fneigh%CL(i), fneigh%CR(i), &
+                            fneigh%CLL(i), fneigh%CRR(i), face%ftype(i)
+        end do
+        close(25)
+        
+    end subroutine face_neighbors
+
 end module makegrid
