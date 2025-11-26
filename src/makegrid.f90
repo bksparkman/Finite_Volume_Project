@@ -640,6 +640,15 @@ contains
             cconn%faceT(i) = (Nx+1) * Ny + (ugrid%jc(i))*Nx + ugrid%ic(i)
         end do
 
+        ! ! Also want to loop over all cells and write out the cells to the left/right/bottom/top of the cell based on the face connections
+        ! do i = 1, nc
+        !     Cactive = i
+        !     fR = cconn%faceR(i)
+        !     Cright = face%CR(fR)
+
+        ! end do
+
+
         open(22, file='gridconn.dat', status='replace', action='write')
         do i = 1, nc
             write(22, *) i, cconn%global_index(i), &

@@ -11,7 +11,7 @@ module TwoD_SS
         type(FaceConn), intent(in)  :: fconn
         real(8), intent(in)         :: U(4, ugrid%nc), gamma, M
         real(8), intent(out)        :: Ug(4, ugrid%nf)
-        integer                     :: i, nif, nf, ng, CL, CR, num_ghosts
+        integer                     :: i, nif, nf, ng, CL, CR
         real(8)                     :: nx, ny, Ucl(4), r, uvel, vvel, E, P, c, un, uR, vR, u_in
         real(8)                     :: r0, P0, T0
 
@@ -20,7 +20,7 @@ module TwoD_SS
         ng  = ugrid%ng
 
         Ug(:,:) = 0.0d0
-        num_ghosts = 0
+        ! open(unit=99, file='ghost_cells_iteration1.txt', status='replace', action='write')
         ! Loop through all boundary faces
         do i = nif+1, nf
             ! --- Unpack CL state ---
@@ -37,46 +37,66 @@ module TwoD_SS
             P = (gamma-1d0)*(E - 0.5d0*r*(uvel*uvel + vvel*vvel))
             c = sqrt(gamma*P / r)
 
-            un = uvel*nx + vvel*ny   ! normal velocity
+            ! compute normal component (no extra -1 here)
+            un = uvel*nx + vvel*ny
 
-            ! debug prints (temporary)
-            if (i .lt. nif+10 .and. face%ftype(i) == 1) then
-                print '(A,I4,2F12.6,2F12.6,2F12.6)', 'face=', i, ' fcx,fcy=', face%fcx(i), face%fcy(i), &
-                    ' nx,ny=', nx, ny, ' uvel,vvel=', uvel, vvel
-                print '(A,F12.6)', 'un =', un
-            end if
-
-            if (face%ftype(i) .ne. 0) then
-                if (i == nf) then
-                    print *, 'ng is ', ng, 'while num_ghosts of type 1 is', num_ghosts
-                end if
-            end if
-
-            if (face%ftype(i) == 1) then                
-                ! Wall
-                ! Slip, no-penetration
+            if (face%ftype(i) == 1) then
+                ! Wall (inviscid slip, no-penetration)
+                ! reflect normal component: uR = uL - 2*(uL·n)*n
                 uR = uvel - 2d0*un*nx
                 vR = vvel - 2d0*un*ny
 
-                print *, i, uR, vR
+                P = (gamma-1d0)*(E - 0.5d0*r*(uR*uR + vR*vR))
 
+                ! fill ghost conserved variables
                 Ug(1, i) = r
-                Ug(2, i) = -r*uR
-                Ug(3, i) = -r*vR
-                Ug(4, i) = E
+                Ug(2, i) = r*uR
+                Ug(3, i) = r*vR
+                Ug(4, i) = P/(gamma-1d0) + 0.5d0*r*(uR*uR + vR*vR)
+
+                ! ! write debug info
+                ! write(99,'(A,I4,A,4E15.6)') 'Face ', i, ': Ucl=', Ucl(:)
+                ! write(99,'(A,I4,A,4E15.6)') 'Face ', i, ': Ug= ', Ug(:,i)
+                ! write(99,'(A,I4,A,3E15.6)') 'Face ', i, ': uvel, vvel, un =', uvel, vvel, un
+                ! write(99,'(A,I4,A,3E15.6)') 'Face ', i, ': uR, vR, Pg =', uR, vR, P
 
             elseif (face%ftype(i) == 2) then
-                ! Inlet
+                ! Inlet (unchanged) -- make sure r0,P0 are set
                 u_in = M * sqrt(gamma * P0 / r0)
-
                 Ug(1, i) = r0
                 Ug(2, i) = r0 * u_in
                 Ug(3, i) = 0.0d0
-                Ug(4, i) = P0 / (gamma - 1) + 0.5 * r0 * u_in*u_in
+                Ug(4, i) = P0 / (gamma - 1) + 0.5d0 * r0 * u_in*u_in
+
             elseif (face%ftype(i) == 3) then
                 Ug(:,i)  = Ucl(:)
             end if
+        end do
+    end subroutine
+
+    subroutine MUSCL(U, gamma, ugrid, face, fconn, F, M, Ug)
+        implicit none
+        type(UGridType), intent(in) :: ugrid
+        type(FaceType), intent(in)  :: face
+        type(FaceConn), intent(in)  :: fconn
+        real(8), intent(inout)      :: U(4, ugrid%nc)
+        real(8), intent(in)         :: gamma, M
+        real(8), intent(out)        :: F(4, ugrid%nf)
+        real(8)                     :: phi(ugrid%nc), nx, ny, Ug(4, ugrid%ng)
+        integer:: i, nc, nf, CL, CR, limflag
+
+        ! For now, just call MSW1
+        call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug)
+
+        call Limiter(ugrid, U, Ug, phi, limflag)
+
+        do i = 1, ugrid%nf
+            nx = face%nx(i)
+            ny = face%ny(i)
+            CL = fconn%CL(i)
+            CR = fconn%CR(i)
             
+            !UL(k, i) = U(k, CL) + 
         end do
 
     end subroutine
@@ -234,8 +254,19 @@ module TwoD_SS
 
             call SWJacobians(lam, lh, lt, uvelR, vvelR, c_soundR, hoR, gamma, Am(:,:), nx, ny)
 
-            F(:,i) = (matmul(Ap(:,:), U(:,CL)) + matmul(Am(:,:), Ucr(:)))
+            F(:,i) = (matmul(Ap(:,:), U(:,CL)) + matmul(Am(:,:), Ucr(:))) * Face%Sf(i)
+            if (face%ftype(i) == 1) then
+                F(1,i) = 0.0d0
+                F(2,i) = PL*nx*Face%Sf(i)
+                F(3,i) = PL*ny*Face%Sf(i)
+                F(4,i) = 0.0d0
+            end if
+            ! !write(99, *) 'Face ', i, ': F=', F(:,i), 'ftype =', face%ftype(i), 'zone', face%zn(i)
+            ! write(99, *) 'Face ', i, 'Magnitude of Unit Normal =', sqrt(nx**2 + ny**2), nx, ny
+            ! !write(99, *) 'Face ', i, ': ftype =', face%ftype(i), 'zone', face%zn(i)
+            
         end do
+        !close(99)
 
         deallocate(Ap, Am, wt)
 
@@ -260,7 +291,7 @@ module TwoD_SS
         term1l(1,1) = (lh) / (c**2)
         term1l(2,1) = (uvel * lh + c * nx * lt) / (c**2)       ! Extend this to get to 3-D
         term1l(3,1) = (vvel * lh + c * ny * lt) / (c**2)       ! Extend this to get to 3-D
-        term1l(4,1) = (ho * lh + uvel * c * lt) / (c**2)
+        term1l(4,1) = (ho * lh   + un * c * lt) / (c**2)
 
         ! First term, second matrix for multiplication.
         ! NOT CONFIDENT HERE
@@ -313,10 +344,10 @@ module TwoD_SS
 
     end subroutine
 
-    subroutine Limiter(ugrid, U, phi, limflag)
+    subroutine Limiter(ugrid, U, Ug, phi, limflag)
         implicit none
         type(UGridType), intent(in) :: ugrid
-        real(8), intent(in) :: U(4, ugrid%nc)
+        real(8), intent(in) :: U(4, ugrid%nc), Ug(4, ugrid%ng)
         real(8), intent(out) :: phi(ugrid%nf)
         real(8) :: rlim, r(ugrid%nc), uvel(ugrid%nc)
         integer, intent(in) :: limflag

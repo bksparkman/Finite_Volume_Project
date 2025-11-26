@@ -66,12 +66,12 @@ module timestep
             ! All faces have a left cell. Not all faces have a right cell.
             ! ADD TO LEFT AND SUBTRACT FROM RIGHT
             if (face%zn(i) == 0 .or. face%zn(i) == 2 .or. face%zn(i) == 4) then
-                deltaU(:,CL) = deltaU(:,CL) - F(:,i) * face%Sf(i)
+                deltaU(:,CL) = deltaU(:,CL) - F(:,i)
             else
-                deltaU(:,CL) = deltaU(:,CL) + F(:,i) * face%Sf(i)
+                deltaU(:,CL) = deltaU(:,CL) + F(:,i)
             end if
             if (CR .gt. 0) then
-                deltaU(:,CR) = deltaU(:,CR) + F(:,i) * face%Sf(i)
+                deltaU(:,CR) = deltaU(:,CR) + F(:,i)
             end if
         end do
 

@@ -12,11 +12,7 @@ program FVM_Project
     type(FaceType)       :: face
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
-<<<<<<< HEAD
-    integer              :: Nx=10, Ny=5, nc
-=======
-    integer              :: Nx=50, Ny=25, nc
->>>>>>> 92ce431 (Sod shock tube works, still have issues with ramp. Added initialization subroutine for cylinder.)
+    integer              :: Nx=101, Ny=50, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -46,7 +42,7 @@ program FVM_Project
     ! Flow Parameters
     gamma   = 1.4d0 
     r0      = 0.1d0
-    P0      = 100000.0d0
+    P0      = 1.0d5
     T0      = P0 / (r0 * 287)
     M       = 2.5d0
 
@@ -54,16 +50,15 @@ program FVM_Project
     ! 1 for rectangular, uniform grid
     ! 2 for Ramp
     ! 3 for Cylinder
-    probflag = 1
+    probflag = gridflag - 1
+    ! 0 for SS
+    ! 1 for Ramp
+    ! 2 for Cylinder
+    ! Mach numbers set in initialization
     
     time    = 0.0d0
-<<<<<<< HEAD
-    CFL     = 0.5d0
-    nstop   = 40
-=======
-    CFL     = 0.8d0
-    nstop   = 600
->>>>>>> 92ce431 (Sod shock tube works, still have issues with ramp. Added initialization subroutine for cylinder.)
+    CFL     = 0.9d0
+    nstop   = 50000
 
     if (gridflag == 1) then
         print *, 'calling square grid'
@@ -132,12 +127,11 @@ program FVM_Project
     if (probflag .eq. 0) then
         call initialize_SS(ugrid, U, r0, P0, gamma)
     elseif (probflag .eq. 1) then
-        call initialize_Ramp(ugrid, U, r0, P0, gamma, M) 
+        M = 2.5d0 
+        call initialize_Ramp(ugrid, U, r0, P0, gamma, M)
     elseif (probflag .eq. 2) then
-<<<<<<< HEAD
-=======
         ! Effectively the same as ramp but with cylinder
->>>>>>> 92ce431 (Sod shock tube works, still have issues with ramp. Added initialization subroutine for cylinder.)
+        M = 5.0d0
         call initialize_cyl(ugrid, U, r0, P0, gamma, M) 
     end if
 
@@ -165,6 +159,7 @@ program FVM_Project
 
         call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug)
 
+
         ! Returns Flux * Face Area. Need to multiply by dt/Vol
         call update_solution(U, F, ugrid, face, fconn, deltaU)
         
@@ -182,6 +177,11 @@ program FVM_Project
         V(2,:) = uvel
         V(3,:) = vvel
         V(4,:) = P
+        
+        if (rho_residual_L2(i) < ((1.0d-6)*rho_residual_L2(1))) then
+            print *, 'Converged after ', i, ' iterations.'
+            exit
+        end if
 
     end do
 
