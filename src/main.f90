@@ -23,19 +23,22 @@ program FVM_Project
     real(8)              :: CFL, time, dt
     real(8)              :: dx
     integer              :: nstop
-    integer              :: output_freq  ! Write output every N iterations
+    integer              :: nplot  ! Write output every N iterations
 
     ! Flow Parameters
     real(8)              :: r0, P0, T0, gamma, M
 
     ! Solution variable
-    real(8), allocatable :: U(:,:), F(:,:), deltaU(:,:), U_old(:,:), V(:,:), Ug(:,:)
+    real(8), allocatable :: U(:,:), F(:,:), res(:,:), U_old(:,:), V(:,:), Ug(:,:)
     real(8), allocatable :: r(:), uvel(:), vvel(:), velmag(:)
     real(8), allocatable :: E(:), P(:), c(:), ho(:)
     real(8), allocatable :: rho_residual(:), rho_residual_L2(:)
+    real(8), allocatable :: Ap(:,:,:), Am(:,:,:)
+    real(8), allocatable :: deltaU(:,:)
+    real(8), allocatable :: E_mat(:,:,:)
 
     ! Flags
-    integer              :: gridflag, probflag
+    integer              :: gridflag, probflag, tflag
 
     ! Random initialization
     integer              :: i,j
@@ -57,11 +60,14 @@ program FVM_Project
     ! 1 for Ramp
     ! 2 for Cylinder
     ! Mach numbers set in initialization
+    tflag    = 1
+    ! 1 for Explicit
+    ! 2 for Implicit
     
     time        = 0.0d0
-    CFL         = 0.9d0
-    nstop       = 1000
-    output_freq = 50  ! Write output every 50 iterations
+    CFL         = .90d0
+    nstop       = 50000
+    nplot       = 50  ! Write output every 50 iterations
 
     if (gridflag == 1) then
         print *, 'calling square grid'
@@ -113,14 +119,16 @@ program FVM_Project
 
     ! After ugrid is filled in
     allocate(U(4, ugrid%nc))
-    allocate(deltaU(4, ugrid%nc), U_old(4, ugrid%nc), V(4,ugrid%nc))
-    allocate(F(4, ugrid%nf))
+    allocate(res(4, ugrid%nc), U_old(4, ugrid%nc), V(4,ugrid%nc))
+    allocate(F(4, ugrid%nf), Ap(4,4,ugrid%nf), Am(4,4,ugrid%nf))
     allocate(r(ugrid%nc), uvel(ugrid%nc), vvel(ugrid%nc), velmag(ugrid%nc))
     allocate(E(ugrid%nc), P(ugrid%nc), c(ugrid%nc), ho(ugrid%nc))
     allocate(Ug(4, ugrid%nf))
     allocate(rho_residual(ugrid%nc), rho_residual_L2(nstop))
+    allocate(deltaU(4, ugrid%nc))
+    allocate(E_mat(4,4,ugrid%nf))
 
-    deltaU(:,:) = 0.0d0
+    res(:,:) = 0.0d0
     F(:,:) = 0.0d0   
 
     ! Now, initialize before starting loop
@@ -162,29 +170,46 @@ program FVM_Project
     print *, " Iter           Time              dt             CFL          Residual"
     print *, "-------     ------------     ------------     --------     ------------"
 
+    call implicit_BC(ugrid, face, fconn, cconn, E_mat)
+
     do i = 1, nstop
         U_old(:,:) = U(:,:)
         rho_residual(:) = 0.0d0
         call compute_timestep(dx, CFL, gamma, U, dt, ugrid)
+
+        !print *, 'DEBUG dt, dx =', dt, dx
+
         call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
         time = time + dt
 
-        call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug)
+        call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
 
-        ! Returns Flux * Face Area. Need to multiply by dt/Vol
-        call update_solution(U, F, ugrid, face, fconn, deltaU)
-        
-        do j = 1, nc
-            U(:,j) = U(:,j) + dt / ugrid%vol(j) * deltaU(:,j)
-            rho_residual(j) = (U(1,j) - U_old(1,j)) / dt
-        end do
+        !Returns Flux * Face Area. Need to multiply by dt/Vol
+        call update_solution(U, F, ugrid, face, fconn, res)
+
+        if (tflag == 1) then
+            ! Explicit
+            do j = 1, nc
+                U(:,j) = U(:,j) + dt / ugrid%vol(j) * res(:,j)
+                rho_residual(j) = (U(1,j) - U_old(1,j)) / dt
+            end do
+        elseif (tflag == 2) then
+            ! Implicit
+            call implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, deltaU, res, gamma)
+            U(:,:) = U(:,:) + deltaU(:,:)
+            ! compute rho residual for convergence monitoring (use actual change)
+            do j = 1, nc
+                rho_residual(j) = (U(1,j) - U_old(1,j)) / dt
+            end do
+        end if
+    
 
         rho_residual_L2(i) = sqrt(sum(rho_residual**2) / real(nc, kind=8))
         
         print '(I8,4E17.8)', i, time, dt, CFL, rho_residual_L2(i)
         
         ! Write output every output_freq iterations
-        if (mod(i, output_freq) == 0 .or. i == nstop) then
+        if (mod(i, nplot) == 0 .or. i == nstop) then
             call cons2prim(U, gamma, ugrid, face, r, uvel, vvel, velmag, E, P, c, ho)
             V(1,:) = r
             V(2,:) = uvel

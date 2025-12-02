@@ -68,6 +68,49 @@ module TwoD_SS
         end do
     end subroutine
 
+    subroutine implicit_BC(ugrid, face, fconn, cconn, E_mat)
+        type(UGridType), intent(in) :: ugrid
+        type(FaceType), intent(in)  :: face
+        type(FaceConn), intent(in)  :: fconn
+        type(CellConn), intent(in)  :: cconn
+        ! E_mat stores one 4x4 matrix per boundary face, indexed from nif+1 to nf
+        real(8), intent(inout)      :: E_mat(4, 4, (ugrid%nif+1):ugrid%nf)
+        integer                     :: i, nif, nf, nc, CL, CR, CLL, CRR
+        integer                     :: fL, fR, fB, fT, fLL, fRR, fBB, fTT
+        integer                     :: j
+        real(8)                     :: nx, ny
+
+        nf  = ugrid%nf
+        nif = ugrid%nif
+        nc  = ugrid%nc
+
+        ! Loop through all boundary faces
+        do i = nif+1, nf
+            nx = face%nx(i)
+            ny = face%ny(i)
+
+            ! Now modify E_mat based on BC type
+            if (face%ftype(i) == 1) then
+                ! Wall BCs: zero normal fluxes -- modify rows corresponding to face i
+                E_mat(1,1,i) = 1.0d0
+                E_mat(2,2,i) = 1.0d0 - 2.0d0 * nx * nx
+                E_mat(2,3,i) = -2.0d0 * nx * ny
+                E_mat(3,3,i) = 1.0d0 - 2.0d0 * ny * ny
+                E_mat(3,2,i) = -2.0d0 * ny * nx
+                E_mat(4,4,i) = 1.0d0
+            elseif (face%ftype(i) == 2) then
+                ! Inlet BCs: prescribe values -- zero the local matrix
+                E_mat(:,:,i) = 0.0d0
+            elseif (face%ftype(i) == 3) then
+                ! Outlet BCs: zero gradient -- set local matrix to identity
+                do j = 1, 4
+                    E_mat(j,j,i) = 1.0d0
+                end do
+            end if
+        end do
+
+    end subroutine
+
     ! subroutine MUSCL(U, gamma, ugrid, face, cconn, fconn, F, M, Ug)
     !     implicit none
     !     type(UGridType), intent(in) :: ugrid
@@ -114,18 +157,18 @@ module TwoD_SS
     !   fconn     - face connectivity (CL, CR)
     ! Output:
     !   F(4,nf)   - face flux vector (already multiplied by face%Sf(f))
-    subroutine MSW1(U, gamma, ugrid, face, fconn, F, M, Ug)
+    subroutine MSW1(U, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
         implicit none
         type(UGridType), intent(in) :: ugrid
         type(FaceType), intent(in)  :: face
         type(FaceConn), intent(in)  :: fconn
         real(8), intent(inout)      :: U(4, ugrid%nc)
         real(8), intent(in)         :: gamma, M, Ug(4, ugrid%nf)
-        real(8), intent(out)        :: F(4, ugrid%nf)
+        real(8), intent(out)        :: F(4, ugrid%nf), Ap(4,4,ugrid%nf), Am(4,4,ugrid%nf)
 
         real(8) ::  Ubl(4, ugrid%nf), Ubr(4,ugrid%nf), r(ugrid%nc), uvel(ugrid%nc), vvel(ugrid%nc), velmag(ugrid%nc)
         real(8) ::  E(ugrid%nc), P(ugrid%nc), c(ugrid%nc), ho(ugrid%nc), pgrad(ugrid%nf)
-        real(8), allocatable :: Ap(:,:), Am(:,:), wt(:)
+        real(8), allocatable :: wt(:)
 
         ! Important for matrix construction
         real(8) :: lam, lp, lm, lt, lh, eps, unL, unR, nx, ny, Ucl(4), Ucr(4)
@@ -142,9 +185,11 @@ module TwoD_SS
         nc = ugrid%nc
         nf = ugrid%nf
 
-        allocate(Ap(4,4), Am(4,4), wt(ugrid%nf))
+        allocate(wt(ugrid%nf))
 
         F(:,:) = 0.0d0
+        Ap(:,:,:) = 0.0d0
+        Am(:,:,:) = 0.0d0
 
         ! Unwrap Primitives for blending
         do i = 1, nc
@@ -220,7 +265,7 @@ module TwoD_SS
             lt  = 0.5d0 * (lp - lm)
             lh  = 0.5d0 * (lp + lm - 2.0d0 * lam)
             
-            call SWJacobians(lam, lh, lt, uvelL, vvelL, c_soundL, hoL, gamma, Ap(:,:), nx, ny)
+            call SWJacobians(lam, lh, lt, uvelL, vvelL, c_soundL, hoL, gamma, Ap(:,:,i), nx, ny)
 
             ! Conditionally get right state.
             if (face%ftype(i) .eq. 0) then
@@ -254,9 +299,10 @@ module TwoD_SS
             lt  = 0.5d0 * (lp - lm)
             lh  = 0.5d0 * (lp + lm - 2.0d0 * lam)
 
-            call SWJacobians(lam, lh, lt, uvelR, vvelR, c_soundR, hoR, gamma, Am(:,:), nx, ny)
+            call SWJacobians(lam, lh, lt, uvelR, vvelR, c_soundR, hoR, gamma, Am(:,:,i), nx, ny)
 
-            F(:,i) = (matmul(Ap(:,:), U(:,CL)) + matmul(Am(:,:), Ucr(:))) * Face%Sf(i)
+            F(:,i) = (matmul(Ap(:,:,i), U(:,CL)) + matmul(Am(:,:,i), Ucr(:))) * Face%Sf(i)
+
             if (face%ftype(i) == 1) then
                 F(1,i) = 0.0d0
                 F(2,i) = PL*nx*Face%Sf(i)
@@ -270,7 +316,7 @@ module TwoD_SS
         end do
         !close(99)
 
-        deallocate(Ap, Am, wt)
+        deallocate(wt)
 
     end subroutine
 

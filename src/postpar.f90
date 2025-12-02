@@ -67,8 +67,7 @@ contains
         end if
         
         ! Write zone header with solution time
-        write(tec_unit,'(A,I0,A,E14.6,A,I0,A,I0,A,E14.6)') &
-    'ZONE T="Iter_', iteration, '_Time_', time, '" , I=', Nx, ', J=', Ny, ', F=POINT, SOLUTIONTIME=', time
+        write(tec_unit,'("ZONE T=""Iter",I0,""", I=",I0,", J=",I0,", F=POINT, SOLUTIONTIME=",1PE14.6)') iteration, Nx, Ny, time
 
 
         
