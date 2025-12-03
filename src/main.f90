@@ -13,7 +13,7 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=800, Ny=400, nc
+    integer              :: Nx=50, Ny=25, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -24,6 +24,8 @@ program FVM_Project
     real(8)              :: dx
     integer              :: nstop
     integer              :: nplot  ! Write output every N iterations
+    integer              :: iuem
+    integer              :: lim, iflux
 
     ! Flow Parameters
     real(8)              :: r0, P0, T0, gamma, M
@@ -63,11 +65,19 @@ program FVM_Project
     tflag    = 1
     ! 1 for Explicit
     ! 2 for Implicit
+
+    iuem      = 0
+    ! 0 for Standard MSW1
+    ! 1 for MSW1 with MUSCL
+    lim       = 1
+    ! 0=none, 1=minmod, 2=vanLeer, 3=superbee
+    iflux     = 1
+    ! 1=first-order, 2=second-order
     
     time        = 0.0d0
-    CFL         = 500.0d0
+    CFL         = 0.9d0
     nstop       = 50000
-    nplot       = 50  ! Write output every 50 iterations
+    nplot       = 500  ! Write output every 50 iterations
 
     if (gridflag == 1) then
         print *, 'calling square grid'
@@ -184,7 +194,14 @@ program FVM_Project
         call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
         time = time + dt
 
-        call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
+        if (iuem .eq. 0) then
+            ! Standard MSW1
+            call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
+        elseif (iuem .eq. 1) then
+            ! MSW1 with MUSCL reconstruction
+            call MSW1_MUSCL(U, gamma, ugrid, face, fconn, fneigh, F, M, Ug, Ap, Am, &
+                          lim, iflux)
+        end if
 
         !Returns Flux * Face Area. Need to multiply by dt/Vol
         call update_solution(U, F, ugrid, face, fconn, res)

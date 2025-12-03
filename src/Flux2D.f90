@@ -1,5 +1,6 @@
 module TwoD_SS
     use makegrid          ! <-- gives UGridType, FaceType, FaceConn
+    use MUSCL_reconstruction
     use initial_cond
     implicit none
 
@@ -319,6 +320,127 @@ module TwoD_SS
         deallocate(wt)
 
     end subroutine
+
+    ! Add to TwoD_SS module - Modified MSW1 subroutine
+    subroutine MSW1_MUSCL(U, gamma, ugrid, face, fconn, fneigh, F, M, Ug, Ap, Am, &
+                          limiter_type, muscl_order)
+        use MUSCL_reconstruction
+        implicit none
+        type(UGridType), intent(in) :: ugrid
+        type(FaceType), intent(in)  :: face
+        type(FaceConn), intent(in)  :: fconn
+        type(FaceNeighbors), intent(in) :: fneigh
+        real(8), intent(inout)      :: U(4, ugrid%nc)
+        real(8), intent(in)         :: gamma, M, Ug(4, ugrid%nf)
+        real(8), intent(out)        :: F(4, ugrid%nf), Ap(4,4,ugrid%nf), Am(4,4,ugrid%nf)
+        integer, intent(in)         :: limiter_type, muscl_order
+        
+        ! Reconstructed states at faces
+        real(8), allocatable :: UL(:,:), UR(:,:)
+        
+        ! Primitive variables for Jacobian computation
+        real(8) :: rL, uvelL, vvelL, velmagL, EL, PL, c_soundL, hoL, unL
+        real(8) :: rR, uvelR, vvelR, velmagR, ER, PR, c_soundR, hoR, unR
+        real(8) :: eps, lam, lp, lm, lt, lh
+        real(8) :: nx, ny
+        
+        integer :: i, nf, CL, CR
+        
+        nf = ugrid%nf
+        eps = 1.0d-8
+        
+        allocate(UL(4, nf), UR(4, nf))
+        
+        F(:,:) = 0.0d0
+        Ap(:,:,:) = 0.0d0
+        Am(:,:,:) = 0.0d0
+        
+        !===============================================================
+        ! Step 1: Perform MUSCL reconstruction to get UL and UR at faces
+        !===============================================================
+        call MUSCL_reconstruct(U, ugrid, face, fconn, fneigh, UL, UR, &
+                               limiter_type, muscl_order)
+        
+        !===============================================================
+        ! Step 2: Apply boundary conditions to UR for boundary faces
+        !===============================================================
+        do i = ugrid%nif+1, nf
+            ! For boundary faces, UR is set by BC (already in Ug)
+            UR(:,i) = Ug(:,i)
+        end do
+        
+        !===============================================================
+        ! Step 3: Compute fluxes using reconstructed states
+        !===============================================================
+        do i = 1, nf
+            nx = face%nx(i)
+            ny = face%ny(i)
+            CL = fconn%CL(i)
+            CR = fconn%CR(i)
+            
+            !-----------------------------------------------------------
+            ! Compute left state primitives for A+
+            !-----------------------------------------------------------
+            rL = UL(1,i)
+            uvelL = UL(2,i) / rL
+            vvelL = UL(3,i) / rL
+            velmagL = sqrt(uvelL**2 + vvelL**2)
+            EL = UL(4,i)
+            PL = (gamma - 1.0d0) * (EL - 0.5d0 * rL * velmagL**2)
+            c_soundL = sqrt(gamma * PL / rL)
+            hoL = (EL + PL) / rL
+            unL = uvelL * nx + vvelL * ny
+            
+            ! Compute A+ eigenvalues and matrix
+            lam = 0.5d0 * (unL + sqrt(unL**2 + eps**2))
+            lp  = 0.5d0 * (unL + c_soundL + sqrt((unL+c_soundL)**2 + eps**2))
+            lm  = 0.5d0 * (unL - c_soundL + sqrt((unL-c_soundL)**2 + eps**2))
+            lt  = 0.5d0 * (lp - lm)
+            lh  = 0.5d0 * (lp + lm - 2.0d0 * lam)
+            
+            call SWJacobians(lam, lh, lt, uvelL, vvelL, c_soundL, hoL, gamma, Ap(:,:,i), nx, ny)
+            
+            !-----------------------------------------------------------
+            ! Compute right state primitives for A-
+            !-----------------------------------------------------------
+            rR = UR(1,i)
+            uvelR = UR(2,i) / rR
+            vvelR = UR(3,i) / rR
+            velmagR = sqrt(uvelR**2 + vvelR**2)
+            ER = UR(4,i)
+            PR = (gamma - 1.0d0) * (ER - 0.5d0 * rR * velmagR**2)
+            c_soundR = sqrt(gamma * PR / rR)
+            hoR = (ER + PR) / rR
+            unR = uvelR * nx + vvelR * ny
+            
+            ! Compute A- eigenvalues and matrix
+            lam = 0.5d0 * (unR - sqrt(unR**2 + eps**2))
+            lp  = 0.5d0 * (unR + c_soundR - sqrt((unR+c_soundR)**2 + eps**2))
+            lm  = 0.5d0 * (unR - c_soundR - sqrt((unR-c_soundR)**2 + eps**2))
+            lt  = 0.5d0 * (lp - lm)
+            lh  = 0.5d0 * (lp + lm - 2.0d0 * lam)
+            
+            call SWJacobians(lam, lh, lt, uvelR, vvelR, c_soundR, hoR, gamma, Am(:,:,i), nx, ny)
+            
+            !-----------------------------------------------------------
+            ! Compute flux using reconstructed states
+            !-----------------------------------------------------------
+            F(:,i) = (matmul(Ap(:,:,i), UL(:,i)) + matmul(Am(:,:,i), UR(:,i))) * face%Sf(i)
+            
+            !-----------------------------------------------------------
+            ! Override for wall boundaries
+            !-----------------------------------------------------------
+            if (face%ftype(i) == 1) then
+                F(1,i) = 0.0d0
+                F(2,i) = PL*nx*face%Sf(i)
+                F(3,i) = PL*ny*face%Sf(i)
+                F(4,i) = 0.0d0
+            end if
+        end do
+        
+        deallocate(UL, UR)
+        
+    end subroutine MSW1_MUSCL
 
     subroutine SWJacobians(lam, lh, lt, uvel, vvel, c, ho, gamma, A, nx, ny)
         implicit none
