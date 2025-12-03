@@ -13,7 +13,7 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=50, Ny=25, nc
+    integer              :: Nx=800, Ny=400, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -49,7 +49,7 @@ program FVM_Project
     r0      = 0.1d0
     P0      = 1.0d5
     T0      = P0 / (r0 * 287)
-    M       = 2.5d0
+    !M       = 2.5d0
 
     gridflag = 2
     ! 1 for rectangular, uniform grid
@@ -65,7 +65,7 @@ program FVM_Project
     ! 2 for Implicit
     
     time        = 0.0d0
-    CFL         = .90d0
+    CFL         = 500.0d0
     nstop       = 50000
     nplot       = 50  ! Write output every 50 iterations
 
@@ -85,7 +85,7 @@ program FVM_Project
         Rcyl    = 0.1d0
         Rox     = 0.25d0
         Roy     = 0.4d0
-        theta   = 175.0d0
+        theta   = 190.0d0
         stretchFactor = 1.0d0
         call cylinder_grid(grid, Nx, Ny, Rcyl, Rox, Roy, theta, stretchFactor, ftype_i, ftype_j, zn_i, zn_j)
         open(10, file='cyl_grid.dat', status='replace', action='write')
@@ -175,6 +175,8 @@ program FVM_Project
     do i = 1, nstop
         U_old(:,:) = U(:,:)
         rho_residual(:) = 0.0d0
+        ! CFL = min(2.0d0**((i-1)/4.0d0), 10.0d4)  ! Increase CFL over time
+
         call compute_timestep(dx, CFL, gamma, U, dt, ugrid)
 
         !print *, 'DEBUG dt, dx =', dt, dx
@@ -186,25 +188,24 @@ program FVM_Project
 
         !Returns Flux * Face Area. Need to multiply by dt/Vol
         call update_solution(U, F, ugrid, face, fconn, res)
+        
+        do j = 1, nc
+            rho_residual(j) = rho_residual(j) + res(1,j)**2 / ugrid%vol(j)
+        end do
+        
+        
+        rho_residual_L2(i) = sqrt(sum(rho_residual))
 
         if (tflag == 1) then
             ! Explicit
             do j = 1, nc
                 U(:,j) = U(:,j) + dt / ugrid%vol(j) * res(:,j)
-                rho_residual(j) = (U(1,j) - U_old(1,j)) / dt
             end do
         elseif (tflag == 2) then
             ! Implicit
-            call implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, deltaU, res, gamma)
+            call implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, deltaU, res, gamma, E_mat)
             U(:,:) = U(:,:) + deltaU(:,:)
-            ! compute rho residual for convergence monitoring (use actual change)
-            do j = 1, nc
-                rho_residual(j) = (U(1,j) - U_old(1,j)) / dt
-            end do
         end if
-    
-
-        rho_residual_L2(i) = sqrt(sum(rho_residual**2) / real(nc, kind=8))
         
         print '(I8,4E17.8)', i, time, dt, CFL, rho_residual_L2(i)
         

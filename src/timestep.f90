@@ -80,7 +80,7 @@ module timestep
             ! end do
     end subroutine
 
-    subroutine implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, deltaU, RHS, gamma)
+    subroutine implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, deltaU, RHS, gamma, E_mat)
         implicit none
 
         ! ---- arguments ----
@@ -90,7 +90,7 @@ module timestep
         type(CellConn),  intent(in) :: cconn
         real(8), intent(inout)      :: U(4, ugrid%nc), Ug(4, ugrid%nf)
         real(8), intent(inout)      :: RHS(4, ugrid%nc)
-        real(8), intent(in)         :: M, dt
+        real(8), intent(in)         :: M, dt, E_mat(4,4, ugrid%nf)
         real(8), intent(inout)      :: Ap(4,4, ugrid%nf), Am(4,4, ugrid%nf)
         real(8), intent(out)        :: deltaU(4, ugrid%nc)
         real(8), intent(in)         :: gamma
@@ -147,17 +147,28 @@ module timestep
                 off_diagonal_terms = 0.0d0
 
                 ! Add neighbor contributions safely: check that face and neighbor indices are > 0
-                if (fR > 0 .and. CR > 0) then
+                if (fR > 0 .and. CR > 0 .and. face%ftype(fR) .eq. 0) then
                     off_diagonal_terms = off_diagonal_terms + face%Sf(fR) * matmul( Am(:,:,fR), dU_old(:,CR) )
+                elseif (fR > 0 .and. CR > 0 .and. face%ftype(fR) .ne. 0) then
+                    off_diagonal_terms = off_diagonal_terms + face%Sf(fR) * matmul(Am(:,:,fR), matmul(E_mat(:,:,fR), dU_old(:,i)))
                 end if
-                if (fL > 0 .and. CL > 0) then
+            
+                if (fL > 0 .and. CL > 0 .and. face%ftype(fL) .eq. 0) then
                     off_diagonal_terms = off_diagonal_terms + face%Sf(fL) * matmul( Am(:,:,fL), dU_old(:,CL) )
+                elseif (fL > 0 .and. CL > 0 .and. face%ftype(fL) .ne. 0) then
+                    off_diagonal_terms = off_diagonal_terms + face%Sf(fL) * matmul(Am(:,:,fL), matmul(E_mat(:,:,fL), dU_old(:,i)))
                 end if
-                if (fT > 0 .and. CT > 0) then
+
+                if (fT > 0 .and. CT > 0 .and. face%ftype(fT) .eq. 0) then
                     off_diagonal_terms = off_diagonal_terms + face%Sf(fT) * matmul( Am(:,:,fT), dU_old(:,CT) )
+                elseif (fT > 0 .and. CT > 0 .and. face%ftype(fT) .ne. 0) then
+                    off_diagonal_terms = off_diagonal_terms + face%Sf(fT) * matmul(Am(:,:,fT), matmul(E_mat(:,:,fT), dU_old(:,i)))
                 end if
-                if (fB > 0 .and. CB > 0) then
+
+                if (fB > 0 .and. CB > 0 .and. face%ftype(fB) .eq. 0) then
                     off_diagonal_terms = off_diagonal_terms + face%Sf(fB) * matmul( Am(:,:,fB), dU_old(:,CB) )
+                elseif (fB > 0 .and. CB > 0 .and. face%ftype(fB) .ne. 0) then
+                    off_diagonal_terms = off_diagonal_terms + face%Sf(fB) * matmul(Am(:,:,fB), matmul(E_mat(:,:,fB), dU_old(:,i)))
                 end if
 
                 ! Apply coefficient matrix for this cell: C_matrix(:,:,i) must be 4x4
@@ -200,6 +211,8 @@ module timestep
         integer :: j, k, fL, fR, fT, fB
         real(8) :: vol, identity(4,4), Sf_val
         
+        ! E_mat(4,4,ugrid%nf) is indexed from nif+1 to nf
+
         ! Identity matrix
         identity = 0.0d0
         do k = 1, 4
@@ -219,10 +232,7 @@ module timestep
             fB = cconn%faceB(j)
             fT = cconn%faceT(j)
             
-            Sf_val = face%Sf(fL)
-            if (face%ftype(fL) .ne. 0) then
-                Sf_val = -Sf_val
-            end if
+            Sf_val = face%Sf(fL)            
             C_matrix(:,:,j) = C_matrix(:,:,j) + Ap(:,:,fL) * Sf_val
             
             Sf_val = face%Sf(fR)

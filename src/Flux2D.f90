@@ -232,7 +232,7 @@ module TwoD_SS
 
             ! Get weight for every face
             wt(i) = 1.0d0 / (1.0d0 + pgrad(i)**2)
-            
+            !wt(i) = 1.0d0 - 0.5d0 * (1.0d0 / ((5.0d0 * pgrad(i))**2 + 1.0d0))            
 
             ! Blend Variables for Jacobians
             ! ----- blended left state for Jacobian A+ -----
