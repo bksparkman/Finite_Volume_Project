@@ -181,7 +181,7 @@ module TwoD_SS
         ! Integers
         integer :: i, nc, nf, CL, CR
         
-        eps = 1.0d-8
+        eps = 0.3d0
 
         nc = ugrid%nc
         nf = ugrid%nf
