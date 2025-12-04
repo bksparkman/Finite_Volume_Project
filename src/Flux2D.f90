@@ -496,7 +496,8 @@ module TwoD_SS
         type(UGridType), intent(in) :: ugrid
         type(FaceType), intent(in)  :: face
         real(8), intent(in)  :: U(4,ugrid%nc), gamma
-        real(8), intent(out) :: r(ugrid%nc), uvel(ugrid%nc), vvel(ugrid%nc), velmag(ugrid%nc), E(ugrid%nc), P(ugrid%nc), c(ugrid%nc), ho(ugrid%nc)
+        real(8), intent(out) :: r(ugrid%nc), uvel(ugrid%nc), vvel(ugrid%nc), velmag(ugrid%nc)
+        real(8), intent(out) :: E(ugrid%nc), P(ugrid%nc), c(ugrid%nc), ho(ugrid%nc)
         integer :: i, nc
 
         nc = ugrid%nc

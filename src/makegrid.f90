@@ -358,7 +358,8 @@ contains
                 router_y_j = radialR_y(j)
                 ! elliptical radial mapping formula (C++): R_ij = (Rx*Ry) / sqrt(Rx^2*sin^2(theta) + Ry^2*cos^2(theta))
                 ! This yields a smooth elliptical outer contour when j = Ny+1.
-                R_ij = (router_x_j * router_y_j) / sqrt( (router_x_j*router_x_j)*(sin(theta)**2) + (router_y_j*router_y_j)*(cos(theta)**2) )
+                R_ij = (router_x_j * router_y_j) / sqrt( (router_x_j*router_x_j)*(sin(theta)**2) &
+                        + (router_y_j*router_y_j)*(cos(theta)**2) )
                 ! map to Cartesian (stagnation at theta=0 -> x positive)
                 grid%x(i,j) = -R_ij * cos(theta)
                 grid%y(i,j) = R_ij * sin(theta)
