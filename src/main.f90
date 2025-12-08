@@ -13,7 +13,7 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=101, Ny=101, nc
+    integer              :: Nx=51, Ny=25, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -53,7 +53,7 @@ program FVM_Project
     T0      = P0 / (r0 * 287)
     !M       = 2.5d0
 
-    gridflag = 3
+    gridflag = 2
     ! 1 for rectangular, uniform grid
     ! 2 for Ramp
     ! 3 for Cylinder
