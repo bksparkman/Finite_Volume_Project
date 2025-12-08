@@ -65,6 +65,8 @@ module TwoD_SS
 
             elseif (face%ftype(i) == 3) then
                 Ug(:,i)  = Ucl(:)
+            elseif (face%ftype(i) == 10) then
+
             end if
         end do
     end subroutine
@@ -92,7 +94,7 @@ module TwoD_SS
 
             ! Now modify E_mat based on BC type
             if (face%ftype(i) == 1) then
-                ! Wall BCs: zero normal fluxes -- modify rows corresponding to face i
+                ! Slip Wall BCs: zero normal fluxes -- modify rows corresponding to face i
                 E_mat(1,1,i) = 1.0d0
                 E_mat(2,2,i) = 1.0d0 - 2.0d0 * nx * nx
                 E_mat(2,3,i) = -2.0d0 * nx * ny
@@ -112,41 +114,7 @@ module TwoD_SS
 
     end subroutine
 
-    ! subroutine MUSCL(U, gamma, ugrid, face, cconn, fconn, F, M, Ug)
-    !     implicit none
-    !     type(UGridType), intent(in) :: ugrid
-    !     type(FaceType), intent(in)  :: face
-    !     type(FaceConn), intent(in)  :: fconn
-    !     real(8), intent(inout)      :: U(4, ugrid%nc)
-    !     real(8), intent(in)         :: gamma, M
-    !     real(8), intent(out)        :: F(4, ugrid%nf)
-    !     real(8)                     :: phi(ugrid%nc), nx, ny, Ug(4, ugrid%ng)
-    !     integer:: i, nc, nf, CL, CR, limflag
-
-    !     nc = ugrid%nc
-    !     ! Allocate arrays for reconstructed interface states
-    !     ! allocate(UL(3, N-1), UR(3, N-1))
-    !     ! allocate(FL(3, N-1), FR(3, N-1))
-    !     allocate(phi(4, nc))
-
-    !     ! For now, just call MSW1
-    !     call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug)
-
-    !     call Limiter(ugrid, U, Ug, phi, limflag)
-
-    !     ! Reconstruct Left and Right States at each face
-    !     do i = 1, ugrid%nf
-            
-    !         nx = face%nx(i)
-    !         ny = face%ny(i)
-    !         CL = fconn%CL(i)
-    !         CR = fconn%CR(i)
-            
-    !         !UL(k, i) = U(k, CL) + 
-    !     end do
-
-    ! end subroutine
-
+    
     !----------------------------------------------------------------
     ! MSW1: compute face fluxes for all faces and return F(:,f) for f = 1..nf
     ! This is the routine you can call from the main program.
@@ -260,7 +228,7 @@ module TwoD_SS
             ! ===============================
             !   Compute eigenvalues (+ branch)
             ! ===============================
-            lam = 0.5d0 * (unL        + sqrt(unL**2        + eps**2))
+            lam = 0.5d0 * (unL            + sqrt(unL**2        + eps**2))
             lp  = 0.5d0 * (unL + c_soundL + sqrt((unL+c_soundL)**2 + eps**2))
             lm  = 0.5d0 * (unL - c_soundL + sqrt((unL-c_soundL)**2 + eps**2))
             lt  = 0.5d0 * (lp - lm)
@@ -304,6 +272,7 @@ module TwoD_SS
 
             F(:,i) = (matmul(Ap(:,:,i), U(:,CL)) + matmul(Am(:,:,i), Ucr(:))) * Face%Sf(i)
 
+            ! Strongly impose boundary conditions at slip walls
             if (face%ftype(i) == 1) then
                 F(1,i) = 0.0d0
                 F(2,i) = PL*nx*Face%Sf(i)

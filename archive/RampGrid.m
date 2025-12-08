@@ -1,7 +1,7 @@
 clear; clc; close all;
 
 %% === Read grid lines (same as your code) ===
-filename = 'ramp_grid.dat';
+filename = 'flatplate_grid.dat';
 fid = fopen(filename, 'r');
 if fid < 0
     error('Could not open %s', filename);
@@ -44,7 +44,7 @@ xlabel('x'); ylabel('y');
 title('Ramp Grid Visualization');
 
 %% === Overlay cell centers ===
-cellfile = 'ramp_gridcc.dat';
+cellfile = 'flatplate.dat';
 if isfile(cellfile)
     data = readmatrix(cellfile);
     xc = data(:,1);
