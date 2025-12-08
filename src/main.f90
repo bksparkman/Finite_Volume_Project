@@ -13,7 +13,7 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=800, Ny=400, nc
+    integer              :: Nx=50, Ny=25, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
