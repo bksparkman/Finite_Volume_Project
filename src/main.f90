@@ -2,6 +2,7 @@ program FVM_Project
     use makegrid
     use initial_cond
     use TwoD_SS
+    use visc_fluxes
     use timestep
     use postpar
     implicit none

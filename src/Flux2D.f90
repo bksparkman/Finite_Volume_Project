@@ -66,7 +66,8 @@ module TwoD_SS
             elseif (face%ftype(i) == 3) then
                 Ug(:,i)  = Ucl(:)
             elseif (face%ftype(i) == 10) then
-
+                ! No-slip Boundary Condition
+                Ug(1, i) = r0
             end if
         end do
     end subroutine
