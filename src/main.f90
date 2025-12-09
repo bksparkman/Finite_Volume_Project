@@ -220,7 +220,6 @@ program FVM_Project
             rho_residual(j) = rho_residual(j) + res(1,j)**2 / ugrid%vol(j)
         end do
         
-        
         rho_residual_L2(i) = sqrt(sum(rho_residual))
 
         if (tflag == 1) then

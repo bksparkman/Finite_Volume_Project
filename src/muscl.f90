@@ -66,7 +66,7 @@ contains
             if (CR > 0 .and. face%ftype(i) == 0) then
                 ! Compute slopes for left cell (CL)
                 if (CLL > 0) then
-                    deltaL(:) = U(:,CL) - U(:,CLL)
+                    deltaL(:) = U(:,CR) - U(:,CL)
                 else
                     deltaL(:) = 0.0d0  ! No left neighbor - use zero slope
                 end if
@@ -96,7 +96,7 @@ contains
                 end if
                 
                 ! Reconstruct left and right states at face
-                UL(:,i) = U(:,CL) + 0.25d0*phi(:)*((1.0d0-kappa)*deltaL(:) + (1.0d0+kappa)*delta_face(:))
+                UL(:,i) = U(:,CL) + 0.5d0*phi(:)*(deltaL(:) + delta_face(:))
                 UR(:,i) = U(:,CR) - 0.25d0*phi(:)*((1.0d0+kappa)*delta_face(:) + (1.0d0-kappa)*deltaR(:))
                 
                 ! CRITICAL: Ensure physical values (positive density and pressure)
@@ -161,32 +161,29 @@ contains
     !===============================================================
     ! Limiter function
     !===============================================================
-    function limiter_function(r, limiter_type) result(phi)
+    subroutine limiter_function(r, phi, limiter_type)
         implicit none
-        real(8), intent(in) :: r
-        integer, intent(in) :: limiter_type
-        real(8) :: phi
+        real(8), intent(in)     :: r
+        integer, intent(in)     :: limiter_type
+        real(8), intent(out)    :: phi
         
-        select case(limiter_type)
-            case(0)  ! No limiter
-                phi = 1.0d0
-                
-            case(1)  ! Minmod
-                phi = max(0.0d0, min(1.0d0, r))
-                
-            case(2)  ! Van Leer
-                phi = (r + abs(r)) / (1.0d0 + abs(r))
-                
-            case(3)  ! Superbee
-                phi = max(0.0d0, min(2.0d0*r, 1.0d0), min(r, 2.0d0))
-                
-            case(4)  ! Van Albada
-                phi = (r*r + r) / (r*r + 1.0d0)
-                
-            case default
-                phi = 1.0d0
-        end select
+        if (limiter_type .eq. 0) then
+            ! No limiter
+            phi = 1.0d0   
+        elseif (limiter_type .eq. 1)
+            ! Minmod
+            phi = max(0.0d0, min(1.0d0, r))    
+        elseif (limiter_type .eq. 2) then
+            ! Van Leer
+            phi = (r + abs(r)) / (1.0d0 + abs(r))
+        elseif (limiter_type .eq. 3) then
+            ! Superbee
+            phi = max(0.0d0, min(2.0d0*r, 1.0d0), min(r, 2.0d0))
+        elseif (limiter_type .eq. 4) then
+            ! Van Albada
+            phi = (r*r + r) / (r*r + 1.0d0)
+        end if
         
-    end function limiter_function
+    end subroutine limiter_function
 
 end module MUSCL_reconstruction
