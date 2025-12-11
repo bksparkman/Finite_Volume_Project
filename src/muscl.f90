@@ -24,6 +24,13 @@ contains
         real(8) :: phi(4), r_ratio(4)
         real(8) :: kappa, eps
         real(8) :: rho_min, P_min
+
+        ! Compute primitive variables for all neighbors
+        real(8) :: rL, uL, vL, velmagL, eL, PL
+        real(8) :: rR, uR, vR, velmagR, eR, PR
+        real(8) :: rLL, uLL, vLL, velmagLL, eLL, PLL
+        real(8) :: rRR, uRR, vRR, velmagRR, eRR, PRR
+        real(8) :: gamma
         
         ! MUSCL parameter: kappa = 1/3 gives 3rd order on uniform grids
         !kappa = 1.0d0/3.0d0
@@ -56,7 +63,39 @@ contains
             !===========================================================
             ! SECOND-ORDER: MUSCL reconstruction
             !===========================================================
+                        
+            gamma = 1.4d0
             
+            ! Left-Left cell (LL)
+            rLL      = U(1, CLL)
+            uLL      = U(2, CLL) / rLL
+            vLL      = U(3, CLL) / rLL
+            velmagLL = sqrt(uLL**2 + vLL**2)
+            eLL      = U(4, CLL)
+            PLL      = (gamma - 1.0d0) * (eLL - 0.5d0 * rLL * velmagLL**2)
+            
+            ! Left cell (L)
+            rL       = U(1, CL)
+            uL       = U(2, CL) / rL
+            vL       = U(3, CL) / rL
+            velmagL  = sqrt(uL**2 + vL**2)
+            eL       = U(4, CL)
+            
+            ! Right cell (R)
+            rR       = U(1, CR)
+            uR       = U(2, CR) / rR
+            vR       = U(3, CR) / rR
+            velmagR  = sqrt(uR**2 + vR**2)
+            eR       = U(4, CR)
+            
+            ! Right-Right cell (RR)
+            rRR      = U(1, CRR)
+            uRR      = U(2, CRR) / rRR
+            vRR      = U(3, CRR) / rRR
+            velmagRR = sqrt(uRR**2 + vRR**2)
+            eRR      = U(4, CRR)
+            PRR      = (gamma - 1.0d0) * (eRR - 0.5d0 * rRR * velmagRR**2)
+
             ! Initialize slopes
             deltaL = 0.0d0
             deltaR = 0.0d0
