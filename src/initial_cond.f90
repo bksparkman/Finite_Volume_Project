@@ -118,6 +118,6 @@ module initial_cond
             U(3,i) = r(i)*vvel(i)
             U(4,i) = E(i)
         end do
-    end subroutine initialize_Ramp
+    end subroutine initialize_FP
 
 end module

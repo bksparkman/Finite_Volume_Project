@@ -428,7 +428,7 @@ contains
 
     end subroutine cylinder_grid
 
-subroutine flatplate_grid(grid, Nx, Ny, Lx, Ly, ftype_i, ftype_j, zn_i, zn_j)
+    subroutine flatplate_grid(grid, Nx, Ny, Lx, Ly, ftype_i, ftype_j, zn_i, zn_j)
         implicit none
         type(GridType), intent(out) :: grid
         integer, intent(in) :: Nx, Ny
@@ -589,11 +589,7 @@ subroutine flatplate_grid(grid, Nx, Ny, Lx, Ly, ftype_i, ftype_j, zn_i, zn_j)
             do i = 1, Nx
                 if (j == 1) then
                     zn_j(i, j) = 3           ! Bottom boundary (wall)
-                    if (i .le. 4)
-                        fype_j(i,j) == 1     ! Slip Wall for first few faces
-                    else 
-                        ftype_j(i, j) = 10        ! No-slip wall BC
-                    end if
+                    ftype_j(i, j) = 10        ! No-slip wall BC
                 else if (j == Ny+1) then
                     zn_j(i, j) = 4           ! Top boundary (farfield)
                     ftype_j(i, j) = 1        ! Slip Wall BC
@@ -609,8 +605,6 @@ subroutine flatplate_grid(grid, Nx, Ny, Lx, Ly, ftype_i, ftype_j, zn_i, zn_j)
         print *, 'Coarse region: ', Nycm, ' cells from y=', yfm, ' to y=', D, ' with kappa=', kappa_cm
         print *, 'Domain: Lx =', Lx, ', Ly =', Ly
         print *, 'Wall spacing: dymin =', dymin
-
-        print *, y(:)
         
         deallocate(y)
         

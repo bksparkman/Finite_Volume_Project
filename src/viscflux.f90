@@ -9,17 +9,83 @@ module visc_fluxes
 contains
 
     !================================================================
+    ! Subroutine to compute the M matrices for Viscous Explicit Fluxes
+    !================================================================
+    subroutine viscMat()
+        implicit none
+
+
+        Prandtl = 0.71d0
+        cp      = 1005.0d0
+        mu      = 1.458d-6      ! Need to do Sutherland's law
+        lambda_v= -2.0d0 / 3.0d0 * mu
+        kappa   = mu * cp / Prandtl
+
+        Mxx(:, :, :) = 0.0d0
+        Mxy(:, :, :) = 0.0d0
+        Myx(:, :, :) = 0.0d0
+        Myy(:, :, :) = 0.0d0
+
+        do i = 1, nf
+            nx = face%nx(i)
+            ny = face%ny(i)
+
+            ! Two conditions. Either boundary face or interior face
+            CL = fconn%CL(i)
+            CR = fconn%CR(i)
+            Ucl(:) = U(:, CL)
+
+            ! gxc(1, i) = 2 * face%fcx(i) - ugrid%xce(1, CL)
+            ! gxc(2, i) = 2 * face%fcy(i) - ugrid%xce(2, CL)
+
+
+
+            ! Mxx, Mxy, Myx, and Myy are independent of whether
+            ! face is interior or boundary. Just reconstruct them
+            ! based on the face state, either from left and right state
+            ! or left and ghost state.
+
+            Mxx(i, 2, 2) = lambda_v + 2.0d0 * mu
+            Mxx(i, 3, 3) = mu
+            Mxx(i, 4, 2) = uface * (lambda_v + 2.0d0 * mu)
+            Mxx(i, 4, 3) = vface * mu
+            Mxx(i, 4, 4) = kappa
+
+            Mxy(i, 2, 3) = lambda_v
+            Mxy(i, 3, 2) = mu
+            Mxy(i, 4, 2) = vface * mu
+            Mxy(i, 4, 3) = uface * lambda_v
+
+            Myx(i, 2, 3) = mu
+            Myx(i, 3, 2) = lambda_v
+            Myx(i, 4, 2) = vface * lambda_v
+            Myx(i, 4, 3) = uface * mu
+
+            Myy(i, 2, 2) = mu
+            Myy(i, 3, 3) = lambda_v + 2.0d0 * mu
+            Myy(i, 4, 2) = uface * mu
+            Myy(i, 4, 3) = vface * (lambda_v + 2.0d0 * mu)
+            Myy(i, 4, 4) = kappa   
+
+            Mdash(i, :, :) = Mxx(i,:,:) * nx ** 2 + (Mxy(i,:,;) + Myx(i,:,:))*nx*ny + Myy(i,:,:) * ny**2
+
+        end if       
+
+
+    end subroutine viscMat
+
+    !================================================================
     ! MAIN VISCOUS FLUX ROUTINE - COMPLETE IMPLEMENTATION
     !================================================================
-    subroutine visc_fluxes(U, ugrid, face, fconn, cconn, gamma, &
-                          Re, Pr, T_inf, mu_inf, Fv, include_viscous)
+    subroutine viscflux(U, ugrid, face, fconn, cconn, gamma, &
+                          Re, Prandtl, T_inf, mu_inf, Fv, include_viscous)
         implicit none
         type(UGridType), intent(in) :: ugrid
         type(FaceType), intent(in)  :: face
         type(FaceConn), intent(in)  :: fconn
         type(CellConn), intent(in)  :: cconn
         real(8), intent(in)  :: U(4, ugrid%nc)
-        real(8), intent(in)  :: gamma, Re, Pr, T_inf, mu_inf
+        real(8), intent(in)  :: gamma, Re, Prandtl, T_inf, mu_inf
         logical, intent(in)  :: include_viscous
         real(8), intent(out) :: Fv(4, ugrid%nf)
         
@@ -53,22 +119,22 @@ contains
             Sf = face%Sf(i)
 
             ! Get left state
-            rL(i) = U(1,CL)
-            uL(i) = U(2,CL) / rL(i)
-            vL(i) = U(3,CL) / rL(i)
-            EL(i) = U(4,CL)
+            rL = U(1,CL)
+            uL = U(2,CL) / rL
+            vL = U(3,CL) / rL
+            EL = U(4,CL)
             PL = (gamma - 1.0d0) * (EL - 0.5d0 * rL * (uL**2 + vL**2))
             TL = PL / (R_air * rL)
             muL = sutherland_law(TL, T_inf, mu_inf)
 
             ! Now want to look at right side of faces
             ! Interior vs. Boundary
-            if (face%ftype(i) .eq. 0)
+            if (face%ftype(i) .eq. 0) then
                 ! Interior Faces
-                rR(i) = U(1,CR)
-                uR(i) = U(2,CR) / rR(i)
-                vR(i) = U(3,CR) / rR(i)
-                ER(i) = U(4,CR)
+                rR = U(1,CR)
+                uR = U(2,CR) / rR
+                vR = U(3,CR) / rR
+                ER = U(4,CR)
                 PR = (gamma - 1.0d0) * (ER - 0.5d0 * rR * (uR**2 + vR**2))
                 TR = PR / (R_air * rR)
                 muR = sutherland_law(TR, T_inf, mu_inf)
@@ -80,11 +146,11 @@ contains
                 T_face = 0.5d0 * (TL + TR)
                 mu_face = 0.5d0 * (muL + muR)
 
-                dx = grid%xce(1, CR) - grid%xce(1, CL)
-                dy = grid%xce(2, CR) - grid%xce(2, CL)
+                dx = ugrid%xce(1, CR) - ugrid%xce(1, CL)
+                dy = ugrid%xce(2, CR) - ugrid%xce(2, CL)
                 dn = sqrt(dx**2 + dy**2)
 
-            elseif (face%ftype .eq. 10)
+            elseif (face%ftype(i) .eq. 10) then
                 ! CHECK FACE TYPE FROM DEFINITION
                 ! Boundary Faces
                 ! No-slip adiabatic wall
@@ -140,8 +206,9 @@ contains
             
             ! Multiply by face area to make consistent with inviscid flux
             Fv(i, :) = Fv(i, :) * face%Sf(i)
+        end do
         
-    end subroutine visc_fluxes
+    end subroutine viscflux
 
     !================================================================
     ! SUTHERLAND'S LAW FOR TEMPERATURE-DEPENDENT VISCOSITY
@@ -156,13 +223,10 @@ contains
         
     end function sutherland_law
 
-    !================================================================
-    ! IMPROVED GRADIENT CALCULATION (GREEN-GAUSS)
-    !================================================================
-    subroutine compute_gradients(U, ugrid, face, fconn, cconn, gamma, &
-                                 grad_u, grad_v, grad_T)
+    subroutine greengauss(U, ugrid, face, fconn, cconn, gamma, &
+                                  grad_u, grad_v, grad_T)
         implicit none
-        type(UGridType), intent(in) :: ugrid
+        type(UGridType), intent(in):: ugrid
         type(FaceType), intent(in) :: face
         type(FaceConn), intent(in) :: fconn
         type(CellConn), intent(in) :: cconn
@@ -171,42 +235,48 @@ contains
         real(8), intent(out) :: grad_v(2, ugrid%nc)  ! (dv/dx, dv/dy)
         real(8), intent(out) :: grad_T(2, ugrid%nc)  ! (dT/dx, dT/dy)
         
-        integer :: ic, nf, fL, fR, fT, fB, CL, CR
+        integer :: ic, nf, nc, fL, fR, fT, fB, CL, CR
         real(8) :: uL, vL, TL, uR, vR, TR, u_face, v_face, T_face
         real(8) :: rL, rR, PL, PR, EL, ER
         real(8) :: sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty
         real(8) :: nx, ny, Sf, vol
-        
-        grad_u = 0.0d0
-        grad_v = 0.0d0
-        grad_T = 0.0d0
-        
-        ! Green-Gauss gradient: grad(phi) = (1/V) * sum(phi_face * n * Sf)
-        do ic = 1, ugrid%nc
+
+        nf = ugrid%nf
+        nc = ugrid%nc
+
+        ! Want grad_u, grad_v, grad_T
+        grad_u(:, :) = 0.0d0
+        grad_v(:, :) = 0.0d0
+        grad_T(:, :) = 0.0d0
+
+        ! Want to loop over cells, get face center values, multiply by area and normal vector of face
+        ! Thne add the contribution from each face on a cell, then divide by the cell volume
+
+        do ic = 1, nc
+            ! Get cell neighbors and volumes
+            fL = cconn%faceL(ic)
+            fR = cconn%faceR(ic)
+            fB = cconn%faceB(ic)
+            fT = cconn%faceT(ic)
             vol = ugrid%vol(ic)
+
+            ! Initialize Gradients for each cell
             sum_ux = 0.0d0
             sum_uy = 0.0d0
             sum_vx = 0.0d0
             sum_vy = 0.0d0
             sum_Tx = 0.0d0
             sum_Ty = 0.0d0
-            
-            ! Get faces of this cell
-            fL = cconn%faceL(ic)
-            fR = cconn%faceR(ic)
-            fB = cconn%faceB(ic)
-            fT = cconn%faceT(ic)
-            
-            ! Process each face
+
             call add_face_contribution(fL, ic, U, ugrid, face, fconn, gamma, &
-                                      sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
+                                    sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
             call add_face_contribution(fR, ic, U, ugrid, face, fconn, gamma, &
-                                      sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
+                                    sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
             call add_face_contribution(fB, ic, U, ugrid, face, fconn, gamma, &
-                                      sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
+                                    sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
             call add_face_contribution(fT, ic, U, ugrid, face, fconn, gamma, &
-                                      sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
-            
+                                    sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
+
             ! Divide by volume
             grad_u(1, ic) = sum_ux / vol
             grad_u(2, ic) = sum_uy / vol
@@ -215,20 +285,20 @@ contains
             grad_T(1, ic) = sum_Tx / vol
             grad_T(2, ic) = sum_Ty / vol
         end do
-        
-    end subroutine compute_gradients
 
-    !================================================================
-    ! HELPER: Add face contribution to gradient
-    !================================================================
+    end subroutine greengauss
+    
+    ! !================================================================
+    ! ! HELPER: Add face contribution to gradient
+    ! !================================================================
     subroutine add_face_contribution(iface, ic, U, ugrid, face, fconn, gamma, &
                                     sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
         implicit none
-        integer, intent(in) :: iface, ic
-        real(8), intent(in) :: U(4, :), gamma
         type(UGridType), intent(in) :: ugrid
         type(FaceType), intent(in) :: face
         type(FaceConn), intent(in) :: fconn
+        integer, intent(in) :: iface, ic
+        real(8), intent(in) :: U(4, ugrid%nc), gamma
         real(8), intent(inout) :: sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty
         
         integer :: CL, CR
@@ -248,7 +318,7 @@ contains
         vL = U(3, CL) / rL
         EL = U(4, CL)
         PL = (gamma - 1.0d0) * (EL - 0.5d0 * rL * (uL**2 + vL**2))
-        TL = PL / rL
+        TL = PL / (287.0d0 * rL)
         
         if (CR > 0 .and. face%ftype(iface) == 0) then
             ! Interior face - average
@@ -257,24 +327,34 @@ contains
             vR = U(3, CR) / rR
             ER = U(4, CR)
             PR = (gamma - 1.0d0) * (ER - 0.5d0 * rR * (uR**2 + vR**2))
-            TR = PR / rR
+            TR = PR / (287.0d0 * rR)
             
             u_face = 0.5d0 * (uL + uR)
             v_face = 0.5d0 * (vL + vR)
             T_face = 0.5d0 * (TL + TR)
         else
-            ! Boundary face
-            if (face%ftype(iface) == 10) then
-                ! Wall: u=v=0
-                u_face = 0.0d0
-                v_face = 0.0d0
-                T_face = TL
-            else
-                ! Other boundaries
-                u_face = uL
-                v_face = vL
-                T_face = TL
-            end if
+            rR = Ug(1, iface)
+            uR = Ug(2, iface) / rR
+            vR = Ug(3, iface) / rR
+            ER = Ug(4, iface)
+            PR = (gamma - 1.0d0) * (ER - 0.5d0 * rR * (uR**2 + vR**2))
+            TR = PR / (287.0d0 * rR)
+            
+            u_face = 0.5d0 * (uL + uR)
+            v_face = 0.5d0 * (vL + vR)
+            T_face = 0.5d0 * (TL + TR)
+            ! ! Boundary face
+            ! if (face%ftype(iface) == 10) then
+            !     ! Wall: u=v=0
+            !     u_face = 0.0d0
+            !     v_face = 0.0d0
+            !     T_face = TL
+            ! else
+            !     ! Other boundaries
+            !     u_face = uL
+            !     v_face = vL
+            !     T_face = TL
+            ! end if
         end if
         
         ! Determine sign based on which cell we are
@@ -369,7 +449,7 @@ contains
                 T_face = 0.5d0 * (TL + TR)
                 mu_face = 0.5d0 * (muL + muR)
                 
-            else if (face%ftype(i) == 1) then
+            else if (face%ftype(i) == 10) then
                 ! Wall boundary
                 dudx = grad_u(1, CL)
                 dudy = grad_u(2, CL)
@@ -399,7 +479,7 @@ contains
             tau_xy = mu_face * (dudy + dvdx)
             
             ! Heat flux
-            k_thermal = mu_face * cp / Pr
+            k_thermal = mu_face * cp / Prandtl
             q_x = -k_thermal * dTdx
             q_y = -k_thermal * dTdy
             
@@ -413,4 +493,4 @@ contains
         
     end subroutine visc_fluxes_improved
 
-end module TLNS_solver
+end module visc_fluxes

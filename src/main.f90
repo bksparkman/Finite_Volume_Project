@@ -14,7 +14,7 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=25, Ny=25, nc
+    integer              :: Nx=100, Ny=50, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -29,7 +29,7 @@ program FVM_Project
     integer              :: lim, iflux
 
     ! Flow Parameters
-    real(8)              :: r0, P0, T0, gamma, M
+    real(8)              :: r0, P0, T0, gamma, M, Tw
 
     ! Solution variable
     real(8), allocatable :: U(:,:), F(:,:), res(:,:), U_old(:,:), V(:,:), Ug(:,:)
@@ -39,6 +39,7 @@ program FVM_Project
     real(8), allocatable :: Ap(:,:,:), Am(:,:,:)
     real(8), allocatable :: deltaU(:,:)
     real(8), allocatable :: E_mat(:,:,:)
+    real(8), allocatable :: gxc(:,:)
 
     ! Flags
     integer              :: gridflag, probflag, tflag
@@ -52,9 +53,10 @@ program FVM_Project
     r0      = 0.1d0
     P0      = 1.0d5
     T0      = P0 / (r0 * 287)
+    Tw      = 300.0d0
     !M       = 2.5d0
 
-    gridflag = 4
+    gridflag = 2
     ! 1 for rectangular, uniform grid
     ! 2 for Ramp
     ! 3 for Cylinder
@@ -77,8 +79,8 @@ program FVM_Project
     ! 1=first-order, 2=second-order
     
     time        = 0.0d0
-    CFL         = .90d0
-    nstop       = 2140
+    CFL         = 15.0d0
+    nstop       = 50000
     nplot       = 500  ! Write output every 50 iterations
 
     if (gridflag == 1) then
@@ -144,6 +146,7 @@ program FVM_Project
     allocate(rho_residual(ugrid%nc), rho_residual_L2(nstop))
     allocate(deltaU(4, ugrid%nc))
     allocate(E_mat(4,4,ugrid%nf))
+    allocate(gxc(2, ugrid%nf))
 
     res(:,:) = 0.0d0
     F(:,:) = 0.0d0   
@@ -178,7 +181,7 @@ program FVM_Project
     print *, 'Number of cells = ', ugrid%nc
     print *, 'Number of faces = ', ugrid%nf
 
-    dx      = minval(ugrid%vol(:))
+    dx      = (minval(ugrid%vol(:)))
     nc      = ugrid%nc
     print *, "Minimum cell volume is ", dx
     print *, "Number of cells is ",     nc
@@ -192,23 +195,23 @@ program FVM_Project
     do i = 1, nstop
         U_old(:,:) = U(:,:)
         rho_residual(:) = 0.0d0
-        ! if (i == 2000) then
-        !     CFL = 200.0d0
-        ! elseif (i == 4000) then
-        !     CFL = 250.0d0
-        ! elseif (i == 6000) then
-        !     CFL = 300.0d0
-        ! elseif (i == 8000) then
-        !     CFL = 400.0d0
-        ! elseif (i == 10000) then
-        !     CFL = 500.0d0
-        ! end if
+        if (i == 200) then
+            CFL = 20.0d0
+        elseif (i == 400) then
+            CFL = 25.0d0
+        elseif (i == 500) then
+            CFL = 50.0d0
+        elseif (i == 1000) then
+            CFL = 100.0d0
+        elseif (i == 20000) then
+            CFL = 250.0d0
+        end if
 
         call compute_timestep(dx, CFL, gamma, U, dt, ugrid)
 
         !print *, 'DEBUG dt, dx =', dt, dx
 
-        call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
+        call makeghosts(ugrid, face, fconn, U, gamma, Ug, gxc, M, r0, P0, T0, Tw)
         time = time + dt
 
         if (iuem .eq. 0) then
@@ -226,7 +229,6 @@ program FVM_Project
         do j = 1, nc
             rho_residual(j) = rho_residual(j) + res(1,j)**2 / ugrid%vol(j)
         end do
-        
         
         rho_residual_L2(i) = sqrt(sum(rho_residual))
 
