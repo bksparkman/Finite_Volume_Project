@@ -13,7 +13,7 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=800, Ny=400, nc
+    integer              :: Nx=50, Ny=25, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -66,16 +66,16 @@ program FVM_Project
     ! 1 for Explicit
     ! 2 for Implicit
 
-    iuem      = 0
+    iuem      = 1
     ! 0 for Standard MSW1
     ! 1 for MSW1 with MUSCL
     lim       = 1
     ! 0=none, 1=minmod, 2=vanLeer, 3=superbee
-    iflux     = 1
+    iflux     = 2
     ! 1=first-order, 2=second-order
     
     time        = 0.0d0
-    CFL         = 150.0d0
+    CFL         = 0.90d0
     nstop       = 50000
     nplot       = 500  ! Write output every 50 iterations
 
@@ -186,15 +186,15 @@ program FVM_Project
         U_old(:,:) = U(:,:)
         rho_residual(:) = 0.0d0
         if (i == 2000) then
-            CFL = 200.0d0
+            CFL = 20.0d0
         elseif (i == 4000) then
-            CFL = 250.0d0
+            CFL = 25.0d0
         elseif (i == 6000) then
-            CFL = 300.0d0
+            CFL = 30.0d0
         elseif (i == 8000) then
-            CFL = 400.0d0
+            CFL = 40.0d0
         elseif (i == 10000) then
-            CFL = 500.0d0
+            CFL = 50.0d0
         end if
 
         call compute_timestep(dx, CFL, gamma, U, dt, ugrid)

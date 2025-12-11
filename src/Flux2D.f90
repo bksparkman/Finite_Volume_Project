@@ -112,41 +112,6 @@ module TwoD_SS
 
     end subroutine
 
-    ! subroutine MUSCL(U, gamma, ugrid, face, cconn, fconn, F, M, Ug)
-    !     implicit none
-    !     type(UGridType), intent(in) :: ugrid
-    !     type(FaceType), intent(in)  :: face
-    !     type(FaceConn), intent(in)  :: fconn
-    !     real(8), intent(inout)      :: U(4, ugrid%nc)
-    !     real(8), intent(in)         :: gamma, M
-    !     real(8), intent(out)        :: F(4, ugrid%nf)
-    !     real(8)                     :: phi(ugrid%nc), nx, ny, Ug(4, ugrid%ng)
-    !     integer:: i, nc, nf, CL, CR, limflag
-
-    !     nc = ugrid%nc
-    !     ! Allocate arrays for reconstructed interface states
-    !     ! allocate(UL(3, N-1), UR(3, N-1))
-    !     ! allocate(FL(3, N-1), FR(3, N-1))
-    !     allocate(phi(4, nc))
-
-    !     ! For now, just call MSW1
-    !     call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug)
-
-    !     call Limiter(ugrid, U, Ug, phi, limflag)
-
-    !     ! Reconstruct Left and Right States at each face
-    !     do i = 1, ugrid%nf
-            
-    !         nx = face%nx(i)
-    !         ny = face%ny(i)
-    !         CL = fconn%CL(i)
-    !         CR = fconn%CR(i)
-            
-    !         !UL(k, i) = U(k, CL) + 
-    !     end do
-
-    ! end subroutine
-
     !----------------------------------------------------------------
     ! MSW1: compute face fluxes for all faces and return F(:,f) for f = 1..nf
     ! This is the routine you can call from the main program.
@@ -358,7 +323,7 @@ module TwoD_SS
         !===============================================================
         ! Step 1: Perform MUSCL reconstruction to get UL and UR at faces
         !===============================================================
-        call MUSCL_reconstruct(U, ugrid, face, fconn, fneigh, UL, UR, &
+        call MUSCL_reconstruct(U, Ug, ugrid, face, fconn, fneigh, UL, UR, &
                                limiter_type, muscl_order)
         
         !===============================================================
@@ -511,41 +476,6 @@ module TwoD_SS
             P(i) = (gamma - 1.0d0) * (E(i) - 0.5d0 * r(i) * velmag(i)**2)
             c(i) = sqrt(gamma * P(i) / r(i))
             ho(i) = (E(i) + P(i)) / r(i)
-        end do
-
-    end subroutine
-
-    subroutine Limiter(ugrid, U, Ug, phi, limflag)
-        implicit none
-        type(UGridType), intent(in) :: ugrid
-        real(8), intent(in) :: U(4, ugrid%nc), Ug(4, ugrid%ng)
-        real(8), intent(out) :: phi(ugrid%nf)
-        real(8) :: rlim, r(ugrid%nc), uvel(ugrid%nc)
-        integer, intent(in) :: limflag
-        integer :: i, nc, nf
-
-        nc = ugrid%nc
-        nf = ugrid%nf
-
-        do i = 1, nc
-            r(i) = U(1,i)
-            uvel(i) = U(2,i) / r(i)
-        end do
-
-        ! NEED TO ADD SOME MAPPING FOR GHOST STATES AND THINGS?
-        phi(:) = 0.0d0
-        do i = 2, ugrid%nf
-            rlim = (uvel(i) - uvel(i-1)) / (uvel(i+1) - uvel(i))
-            if (limflag == 1) then
-                ! minmod
-                phi(i) = max(0.0d0, min(1.0d0,rlim))
-            elseif (limflag == 2) then
-                ! van Leer
-                phi(i) = (rlim + abs(rlim)) / (1 + abs(rlim))
-            elseif (limflag == 3) then
-                ! SuperBee
-                phi(i) = max(0.0d0, min(2*rlim, 1.0d0), min(rlim, 2.0d0))
-            end if
         end do
 
     end subroutine

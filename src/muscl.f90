@@ -8,13 +8,13 @@ contains
     ! MUSCL reconstruction for all faces
     ! Computes left and right states at each face using slopes
     !===============================================================
-    subroutine MUSCL_reconstruct(U, ugrid, face, fconn, fneigh, UL, UR, limiter_type, muscl_order)
+    subroutine MUSCL_reconstruct(U, Ug, ugrid, face, fconn, fneigh, UL, UR, limiter_type, muscl_order)
         implicit none
         type(UGridType), intent(in) :: ugrid
         type(FaceType), intent(in)  :: face
         type(FaceConn), intent(in)  :: fconn
         type(FaceNeighbors), intent(in) :: fneigh
-        real(8), intent(in)  :: U(4, ugrid%nc)
+        real(8), intent(in)  :: U(4, ugrid%nc), Ug(4, ugrid%nf)
         real(8), intent(out) :: UL(4, ugrid%nf), UR(4, ugrid%nf)
         integer, intent(in)  :: limiter_type  ! 0=none, 1=minmod, 2=vanLeer, 3=superbee
         integer, intent(in)  :: muscl_order   ! 1=first-order, 2=second-order
@@ -26,7 +26,7 @@ contains
         real(8) :: rho_min, P_min
         
         ! MUSCL parameter: kappa = 1/3 gives 3rd order on uniform grids
-        kappa = 1.0d0/3.0d0
+        !kappa = 1.0d0/3.0d0
         eps = 1.0d-14
         
         ! Loop over all faces
@@ -35,18 +35,20 @@ contains
             CR = fneigh%CR(i)
             CLL = fneigh%CLL(i)
             CRR = fneigh%CRR(i)
-            
+
+            r_ratio(:) = 0.0d0
+
             !===========================================================
             ! FIRST-ORDER: Just use cell-centered values
             !===========================================================
             if (muscl_order == 1) then
-                if (CR > 0) then
+                if (face%ftype(i) .eq. 0) then
                     UL(:,i) = U(:,CL)
                     UR(:,i) = U(:,CR)
                 else
-                    ! Boundary face - extrapolate from CL
+                    ! Boundary face - Use Ghost Cell States
                     UL(:,i) = U(:,CL)
-                    UR(:,i) = U(:,CL)
+                    UR(:,i) = Ug(:,CR)  ! Same as Ug(:,i)
                 end if
                 cycle
             end if
@@ -60,22 +62,20 @@ contains
             deltaR = 0.0d0
             phi = 1.0d0  ! Default limiter value
             
-            !-----------------------------------------------------------
-            ! INTERIOR FACE: Both CL and CR exist
-            !-----------------------------------------------------------
-            if (CR > 0 .and. face%ftype(i) == 0) then
+            ! Interior Face - All have 2 cell neighbors
+            if (face%ftype(i) == 0) then
                 ! Compute slopes for left cell (CL)
                 if (CLL > 0) then
-                    deltaL(:) = U(:,CR) - U(:,CL)
+                    deltaL(:) = U(:,CL) - U(:,CLL)
                 else
-                    deltaL(:) = 0.0d0  ! No left neighbor - use zero slope
+                    print *, "Check Cell connectivity. Second neighbor missing for interior face."
                 end if
                 
                 ! Compute slopes for right cell (CR)
                 if (CRR > 0) then
                     deltaR(:) = U(:,CRR) - U(:,CR)
                 else
-                    deltaR(:) = 0.0d0  ! No right neighbor
+                    print *, "Check Cell connectivity. Second neighbor missing for interior face."
                 end if
                 
                 ! Face-centered difference for limiting
@@ -85,19 +85,20 @@ contains
                 if (limiter_type > 0) then
                     do k = 1, 4
                         if (abs(delta_face(k)) > eps) then
-                            r_ratio(k) = deltaL(k) / delta_face(k)
-                            phi(k) = limiter_function(r_ratio(k), limiter_type)
+                            r_ratio(k) = (U(k,CL) - U(k, CLL)) / (U(k,CR) - U(k,CL))
+                            call limiter(r_ratio(k), phi(k), limiter_type)
                         else
                             phi(k) = 0.0d0  ! No variation - use zero slope
                         end if
                     end do
                 else
+                    print *, "Warning: Calling MUSCL with no Limiter."
                     phi(:) = 1.0d0  ! No limiting
                 end if
                 
                 ! Reconstruct left and right states at face
-                UL(:,i) = U(:,CL) + 0.5d0*phi(:)*(deltaL(:) + delta_face(:))
-                UR(:,i) = U(:,CR) - 0.25d0*phi(:)*((1.0d0+kappa)*delta_face(:) + (1.0d0-kappa)*deltaR(:))
+                UL(:,i) = U(:,CL) + 0.50d0*phi(:) * deltaL(:)
+                UR(:,i) = U(:,CR) - 0.50d0*phi(:) * deltaR(:)
                 
                 ! CRITICAL: Ensure physical values (positive density and pressure)
                 call enforce_physical_bounds(UL(:,i), U(:,CL), rho_min, P_min)
@@ -161,7 +162,7 @@ contains
     !===============================================================
     ! Limiter function
     !===============================================================
-    subroutine limiter_function(r, phi, limiter_type)
+    subroutine limiter(r, phi, limiter_type)
         implicit none
         real(8), intent(in)     :: r
         integer, intent(in)     :: limiter_type
@@ -170,7 +171,7 @@ contains
         if (limiter_type .eq. 0) then
             ! No limiter
             phi = 1.0d0   
-        elseif (limiter_type .eq. 1)
+        elseif (limiter_type .eq. 1) then
             ! Minmod
             phi = max(0.0d0, min(1.0d0, r))    
         elseif (limiter_type .eq. 2) then
@@ -184,6 +185,6 @@ contains
             phi = (r*r + r) / (r*r + 1.0d0)
         end if
         
-    end subroutine limiter_function
+    end subroutine limiter
 
 end module MUSCL_reconstruction
