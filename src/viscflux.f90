@@ -15,6 +15,19 @@ contains
         implicit none
 
 
+        ! Unpack the Primitives for viscous flow
+        do i = 1, nc
+            r(i) = U(1,i)
+            uvel(i) = U(2,i) / r(i)
+            vvel(i) = U(3,i) / r(i)
+            velmag(i) = sqrt(uvel(i)**2 + vvel(i)**2)
+            E(i) = U(4,i)
+            P(i) = (gamma - 1.0d0) * (E(i) - 0.5d0 * r(i) * velmag(i)**2)
+            T(i) = P(i) / (287.0d0 * r(i))
+            c(i) = sqrt(gamma*P(i) / r(i))
+            ho(i) = (E(i) + P(i)) / r(i)
+        end do
+
         Prandtl = 0.71d0
         cp      = 1005.0d0
         mu      = 1.458d-6      ! Need to do Sutherland's law
@@ -30,15 +43,34 @@ contains
             nx = face%nx(i)
             ny = face%ny(i)
 
+            xloc(:) = ugrid%xce(1,:)
+            yloc(:) = ugrid%xce(2,:)
+
             ! Two conditions. Either boundary face or interior face
             CL = fconn%CL(i)
             CR = fconn%CR(i)
             Ucl(:) = U(:, CL)
 
-            ! gxc(1, i) = 2 * face%fcx(i) - ugrid%xce(1, CL)
-            ! gxc(2, i) = 2 * face%fcy(i) - ugrid%xce(2, CL)
+            if (face%ftype(i) .eq. 0) then
+                ! Interior Face
+                Ucr(:) = U(:, CR)
+                dn(i)  = sqrt((xloc(CR) - xloc(CL))**2 + (yloc(CR) - yloc(CL))**2)
+            elseif (face%ftype(i) .ne. 0) then
+                ! Boundary Face - Need Ghost State
+                Ucr(:) = Ug(:, i)
+                gxc(1) = 2 * face%fcx(i) - ugrid%xce(1, CL)
+                gxc(2) = 2 * face%fcy(i) - ugrid%xce(2, CL)
+                dn(i)  = sqrt((gxc(1) - xloc(CL))**2 + (gxc(2) - yloc(CL))**2)
+            end if
 
+            uL = Ucl(2) / Ucl(1)
+            vL = Ucl(3) / Ucl(1)
 
+            uR = Ucr(2) / Ucr(1)
+            vR = Ucr(3) / Ucr(1)
+
+            uface = 0.5d0 * (uL + uR)
+            vface = 0.5d0 * (vL + vR)
 
             ! Mxx, Mxy, Myx, and Myy are independent of whether
             ! face is interior or boundary. Just reconstruct them
@@ -68,6 +100,8 @@ contains
             Myy(i, 4, 4) = kappa   
 
             Mdash(i, :, :) = Mxx(i,:,:) * nx ** 2 + (Mxy(i,:,;) + Myx(i,:,:))*nx*ny + Myy(i,:,:) * ny**2
+
+            Fv = matmul(Mdash(i, :, :), Wv(i,:))
 
         end if       
 
