@@ -13,7 +13,7 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=50, Ny=50, nc
+    integer              :: Nx=81, Ny=81, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -63,12 +63,12 @@ program FVM_Project
     ! 1 for Ramp
     ! 2 for Cylinder
     ! Mach numbers set in initialization
-    tflag    = 3
+    tflag    = 2
     ! 1 for Explicit Euler
     ! 2 for Implicit
     ! 3 for RK3
 
-    iuem      = 1
+    iuem      = 0
     ! 0 for Standard MSW1
     ! 1 for MSW1 with MUSCL
     lim       = 1
@@ -222,21 +222,21 @@ program FVM_Project
             ! ============================================
             ! IMPLICIT
             ! ============================================
-            ! if (i == 200) then
-            !     CFL = 2.0d0
-            ! elseif (i == 400) then
-            !     CFL = 10.0d0
-            ! elseif (i == 600) then
-            !     CFL = 30.0d0
-            ! elseif (i == 800) then
-            !     CFL = 40.0d0
-            ! elseif (i == 1000) then
-            !     CFL = 50.0d0
-            ! elseif (i == 1200) then
-            !     CFL = 100.0d0
-            ! elseif (i == 1500) then
-            !     CFL = 150.0d0
-            ! end if
+            if (i == 200) then
+                CFL = 2.0d0
+            elseif (i == 400) then
+                CFL = 10.0d0
+            elseif (i == 600) then
+                CFL = 30.0d0
+            elseif (i == 800) then
+                CFL = 40.0d0
+            elseif (i == 1000) then
+                CFL = 50.0d0
+            elseif (i == 1200) then
+                CFL = 75.0d0
+            elseif (i == 1500) then
+                CFL = 100.0d0
+            end if
             
             call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
             
