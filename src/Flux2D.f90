@@ -301,20 +301,20 @@ module TwoD_SS
         integer, intent(in)         :: limiter_type, muscl_order
         
         ! Reconstructed states at faces
-        real(8), allocatable :: UL(:,:), UR(:,:)
+        real(8), allocatable :: UL(:,:), UR(:,:), Ubl(:,:), Ubr(:,:)
         
         ! Primitive variables for Jacobian computation
         real(8) :: rL, uvelL, vvelL, velmagL, EL, PL, c_soundL, hoL, unL
         real(8) :: rR, uvelR, vvelR, velmagR, ER, PR, c_soundR, hoR, unR
         real(8) :: eps, lam, lp, lm, lt, lh
-        real(8) :: nx, ny
+        real(8) :: nx, ny, pgrad, wt
         
         integer :: i, nf, CL, CR
         
         nf = ugrid%nf
-        eps = 1.0d-8
+        eps = 0.3d0
         
-        allocate(UL(4, nf), UR(4, nf))
+        allocate(UL(4, nf), UR(4, nf), Ubl(4, nf), Ubr(4,nf))
         
         F(:,:) = 0.0d0
         Ap(:,:,:) = 0.0d0
@@ -333,6 +333,32 @@ module TwoD_SS
             ! For boundary faces, UR is set by BC (already in Ug)
             UR(:,i) = Ug(:,i)
         end do
+
+        ! Need to conditionally loop through faces to see if right cell exists
+        do i = 1, nf
+                rL       = UL(1,i)
+                uvelL    = UL(2,i) / rL
+                vvelL    = UL(3,i) / rL
+                velmagL  = sqrt(uvelL**2 + vvelL**2)
+                eL       = UL(4,i)
+                PL       = (gamma - 1.0d0) * (eL - 0.5d0 * rL * velmagL**2)
+
+                rR       = UR(1,i)
+                uvelR    = UR(2,i) / rR
+                vvelR    = UR(3,i) / rR
+                velmagR  = sqrt(uvelR**2 + vvelR**2)
+                ER       = UR(4,i)
+                PR       = (gamma - 1.0d0) * (eR - 0.5d0 * rR * velmagR**2)
+
+                pgrad = (PR - PL) / min(PR, PL)
+                wt = 1.0d0 / (1.0d0 + pgrad**2)
+
+                ! Pressure weighting for MSW
+                Ubl(:,i) = wt * (UR(:,i) + UL(:,i)) / 2.0d0 + (1.0d0 - wt) * UL(:,i)
+                ! Need different blended variables for A_ * Ui+1 = F+
+                Ubr(:,i) = wt * (UR(:,i) + UL(:,i)) / 2.0d0 + (1.0d0 - wt) * UR(:,i)
+
+        end do
         
         !===============================================================
         ! Step 3: Compute fluxes using reconstructed states
@@ -346,11 +372,11 @@ module TwoD_SS
             !-----------------------------------------------------------
             ! Compute left state primitives for A+
             !-----------------------------------------------------------
-            rL = UL(1,i)
-            uvelL = UL(2,i) / rL
-            vvelL = UL(3,i) / rL
+            rL = UbL(1,i)
+            uvelL = UbL(2,i) / rL
+            vvelL = UbL(3,i) / rL
             velmagL = sqrt(uvelL**2 + vvelL**2)
-            EL = UL(4,i)
+            EL = UbL(4,i)
             PL = (gamma - 1.0d0) * (EL - 0.5d0 * rL * velmagL**2)
             c_soundL = sqrt(gamma * PL / rL)
             hoL = (EL + PL) / rL
@@ -368,11 +394,11 @@ module TwoD_SS
             !-----------------------------------------------------------
             ! Compute right state primitives for A-
             !-----------------------------------------------------------
-            rR = UR(1,i)
-            uvelR = UR(2,i) / rR
-            vvelR = UR(3,i) / rR
+            rR = UbR(1,i)
+            uvelR = UbR(2,i) / rR
+            vvelR = UbR(3,i) / rR
             velmagR = sqrt(uvelR**2 + vvelR**2)
-            ER = UR(4,i)
+            ER = UbR(4,i)
             PR = (gamma - 1.0d0) * (ER - 0.5d0 * rR * velmagR**2)
             c_soundR = sqrt(gamma * PR / rR)
             hoR = (ER + PR) / rR
@@ -403,7 +429,7 @@ module TwoD_SS
             end if
         end do
         
-        deallocate(UL, UR)
+        deallocate(UL, UR, Ubl, Ubr)
         
     end subroutine MSW1_MUSCL
 

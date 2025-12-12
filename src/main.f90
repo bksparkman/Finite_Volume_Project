@@ -13,7 +13,7 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=50, Ny=25, nc
+    integer              :: Nx=50, Ny=50, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -38,6 +38,7 @@ program FVM_Project
     real(8), allocatable :: Ap(:,:,:), Am(:,:,:)
     real(8), allocatable :: deltaU(:,:)
     real(8), allocatable :: E_mat(:,:,:)
+    real(8), allocatable :: U1(:,:), U2(:,:), U_new(:,:)
 
     ! Flags
     integer              :: gridflag, probflag, tflag
@@ -53,7 +54,7 @@ program FVM_Project
     T0      = P0 / (r0 * 287)
     !M       = 2.5d0
 
-    gridflag = 2
+    gridflag = 3
     ! 1 for rectangular, uniform grid
     ! 2 for Ramp
     ! 3 for Cylinder
@@ -62,9 +63,10 @@ program FVM_Project
     ! 1 for Ramp
     ! 2 for Cylinder
     ! Mach numbers set in initialization
-    tflag    = 1
-    ! 1 for Explicit
+    tflag    = 3
+    ! 1 for Explicit Euler
     ! 2 for Implicit
+    ! 3 for RK3
 
     iuem      = 1
     ! 0 for Standard MSW1
@@ -75,8 +77,8 @@ program FVM_Project
     ! 1=first-order, 2=second-order
     
     time        = 0.0d0
-    CFL         = 0.90d0
-    nstop       = 50000
+    CFL         = 0.9d0
+    nstop       = 25000
     nplot       = 500  ! Write output every 50 iterations
 
     if (gridflag == 1) then
@@ -137,6 +139,7 @@ program FVM_Project
     allocate(rho_residual(ugrid%nc), rho_residual_L2(nstop))
     allocate(deltaU(4, ugrid%nc))
     allocate(E_mat(4,4,ugrid%nf))
+    allocate(U1(4,ugrid%nc), U2(4,ugrid%nc), U_new(4,ugrid%nc))
 
     res(:,:) = 0.0d0
     F(:,:) = 0.0d0   
@@ -185,52 +188,138 @@ program FVM_Project
     do i = 1, nstop
         U_old(:,:) = U(:,:)
         rho_residual(:) = 0.0d0
-        if (i == 2000) then
-            CFL = 20.0d0
-        elseif (i == 4000) then
-            CFL = 25.0d0
-        elseif (i == 6000) then
-            CFL = 30.0d0
-        elseif (i == 8000) then
-            CFL = 40.0d0
-        elseif (i == 10000) then
-            CFL = 50.0d0
-        end if
 
+        ! Compute timestep
         call compute_timestep(dx, CFL, gamma, U, dt, ugrid)
-
-        !print *, 'DEBUG dt, dx =', dt, dx
-
-        call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
         time = time + dt
 
-        if (iuem .eq. 0) then
-            ! Standard MSW1
-            call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
-        elseif (iuem .eq. 1) then
-            ! MSW1 with MUSCL reconstruction
-            call MSW1_MUSCL(U, gamma, ugrid, face, fconn, fneigh, F, M, Ug, Ap, Am, &
-                          lim, iflux)
-        end if
-
-        !Returns Flux * Face Area. Need to multiply by dt/Vol
-        call update_solution(U, F, ugrid, face, fconn, res)
-        
-        do j = 1, nc
-            rho_residual(j) = rho_residual(j) + res(1,j)**2 / ugrid%vol(j)
-        end do
-        
-        rho_residual_L2(i) = sqrt(sum(rho_residual))
-
         if (tflag == 1) then
-            ! Explicit
+            ! ============================================
+            ! EXPLICIT EULER
+            ! ============================================
+            call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
+            
+            if (iuem == 0) then
+                call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
+            elseif (iuem == 1) then
+                call MSW1_MUSCL(U, gamma, ugrid, face, fconn, fneigh, F, M, Ug, Ap, Am, &
+                            lim, iflux)
+            end if
+
+            call update_solution(U, F, ugrid, face, fconn, res)
+            
+            do j = 1, nc
+                rho_residual(j) = rho_residual(j) + res(1,j)**2 / ugrid%vol(j)
+            end do
+            
+            rho_residual_L2(i) = sqrt(sum(rho_residual))
+
             do j = 1, nc
                 U(:,j) = U(:,j) + dt / ugrid%vol(j) * res(:,j)
             end do
+            
         elseif (tflag == 2) then
-            ! Implicit
-            call implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, deltaU, res, gamma, E_mat)
+            ! ============================================
+            ! IMPLICIT
+            ! ============================================
+            ! if (i == 200) then
+            !     CFL = 2.0d0
+            ! elseif (i == 400) then
+            !     CFL = 10.0d0
+            ! elseif (i == 600) then
+            !     CFL = 30.0d0
+            ! elseif (i == 800) then
+            !     CFL = 40.0d0
+            ! elseif (i == 1000) then
+            !     CFL = 50.0d0
+            ! elseif (i == 1200) then
+            !     CFL = 100.0d0
+            ! elseif (i == 1500) then
+            !     CFL = 150.0d0
+            ! end if
+            
+            call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
+            
+            if (iuem == 0) then
+                call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
+            elseif (iuem == 1) then
+                call MSW1_MUSCL(U, gamma, ugrid, face, fconn, fneigh, F, M, Ug, Ap, Am, &
+                            lim, iflux)
+            end if
+            
+            call update_solution(U, F, ugrid, face, fconn, res)
+            
+            do j = 1, nc
+                rho_residual(j) = rho_residual(j) + res(1,j)**2 / ugrid%vol(j)
+            end do
+            
+            rho_residual_L2(i) = sqrt(sum(rho_residual))
+            
+            call implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, &
+                                deltaU, res, gamma, E_mat)
+
             U(:,:) = U(:,:) + deltaU(:,:)
+            
+        elseif (tflag == 3) then
+            ! ============================================
+            ! RK3 (Third-order Runge-Kutta)
+            ! RK3_step handles all flux computations internally
+            ! ============================================
+                    ! Stage 1: U1 = U^n + dt * L(U^n)
+            call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
+            
+            if (iuem == 0) then
+                call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
+            elseif (iuem == 1) then
+                call MSW1_MUSCL(U, gamma, ugrid, face, fconn, fneigh, F, M, Ug, Ap, Am, lim, iflux)
+            end if
+            
+            call update_solution(U, F, ugrid, face, fconn, res)
+            
+            do j = 1, nc
+                U1(:,j) = U(:,j) + dt / ugrid%vol(j) * res(:,j)
+            end do
+            
+            ! Stage 2: U2 = (3/4)*U^n + (1/4)*U1 + (1/4)*dt*L(U1)
+            call makeghosts(ugrid, face, fconn, U1, gamma, Ug, M, r0, P0, T0)
+            
+            if (iuem == 0) then
+                call MSW1(U1, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
+            elseif (iuem == 1) then
+                call MSW1_MUSCL(U1, gamma, ugrid, face, fconn, fneigh, F, M, Ug, Ap, Am, lim, iflux)
+            end if
+            
+            call update_solution(U1, F, ugrid, face, fconn, res)
+            
+            do j = 1, nc
+                U2(:,j) = 0.75d0*U(:,j) + 0.25d0*U1(:,j) + 0.25d0*dt / ugrid%vol(j) * res(:,j)
+            end do
+            
+            ! Stage 3: U^(n+1) = (1/3)*U^n + (2/3)*U2 + (2/3)*dt*L(U2)
+            call makeghosts(ugrid, face, fconn, U2, gamma, Ug, M, r0, P0, T0)
+            
+            if (iuem == 0) then
+                call MSW1(U2, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
+            elseif (iuem == 1) then
+                call MSW1_MUSCL(U2, gamma, ugrid, face, fconn, fneigh, F, M, Ug, Ap, Am, lim, iflux)
+            end if
+            
+            call update_solution(U2, F, ugrid, face, fconn, res)
+            
+            do j = 1, nc
+                U_new(:,j) = (1.0d0/3.0d0)*U(:,j) + (2.0d0/3.0d0)*U2(:,j) + &
+                            (2.0d0/3.0d0)*dt / ugrid%vol(j) * res(:,j)
+            end do
+
+            U(:,:) = U_new(:,:)
+            
+            ! Compute residual for monitoring (using final residual from stage 3)
+            rho_residual(:) = 0.0d0
+            do j = 1, nc
+                rho_residual(j) = res(1,j)**2 / ugrid%vol(j)
+            end do
+
+            rho_residual_L2(i) = sqrt(sum(rho_residual))
         end if
         
         print '(I8,4E17.8)', i, time, dt, CFL, rho_residual_L2(i)

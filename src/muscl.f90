@@ -19,22 +19,25 @@ contains
         integer, intent(in)  :: limiter_type  ! 0=none, 1=minmod, 2=vanLeer, 3=superbee
         integer, intent(in)  :: muscl_order   ! 1=first-order, 2=second-order
         
-        integer :: i, k, CL, CR, CLL, CRR
+        integer :: i, k, CL, CR, CLL, CRR, nc
+        real(8) :: Ucl(4), Ucll(4), Ucr(4), Ucrr(4)
         real(8) :: deltaL(4), deltaR(4), delta_face(4)
-        real(8) :: phi(4), r_ratio(4)
+        real(8) :: phi_L(4), phi_R(4), r_ratio(4)
         real(8) :: kappa, eps
         real(8) :: rho_min, P_min
+        real(8) :: pgrad(ugrid%nf), wt(ugrid%nf)
 
         ! Compute primitive variables for all neighbors
-        real(8) :: rL, uL, vL, velmagL, eL, PL
-        real(8) :: rR, uR, vR, velmagR, eR, PR
-        real(8) :: rLL, uLL, vLL, velmagLL, eLL, PLL
-        real(8) :: rRR, uRR, vRR, velmagRR, eRR, PRR
+        real(8) :: rL, uvelL, vvelL, velmagL, eL, PL
+        real(8) :: rR, uvelR, vvelR, velmagR, eR, PR
+        real(8) :: rLL, uvelLL, vvelLL, velmagLL, eLL, PLL
+        real(8) :: rRR, uvelRR, vvelRR, velmagRR, eRR, PRR
         real(8) :: gamma
         
         ! MUSCL parameter: kappa = 1/3 gives 3rd order on uniform grids
         !kappa = 1.0d0/3.0d0
         eps = 1.0d-14
+        nc = ugrid%nc
         
         ! Loop over all faces
         do i = 1, ugrid%nf
@@ -43,7 +46,11 @@ contains
             CLL = fneigh%CLL(i)
             CRR = fneigh%CRR(i)
 
-            r_ratio(:) = 0.0d0
+            r_ratio(:)  = 0.0d0
+            Ucl(:)      = 0.0d0
+            Ucll(:)     = 0.0d0
+            Ucr(:)      = 0.0d0
+            Ucrr(:)     = 0.0d0
 
             !===========================================================
             ! FIRST-ORDER: Just use cell-centered values
@@ -67,81 +74,115 @@ contains
             gamma = 1.4d0
             
             ! Left-Left cell (LL)
-            rLL      = U(1, CLL)
-            uLL      = U(2, CLL) / rLL
-            vLL      = U(3, CLL) / rLL
-            velmagLL = sqrt(uLL**2 + vLL**2)
-            eLL      = U(4, CLL)
+            if (CLL .gt. nc) then
+                Ucll(:) = Ug(:,CLL)
+            else
+                Ucll(:) = U(:, CLL)
+            endif
+            rLL      = Ucll(1)
+            uvelLL   = Ucll(2) / rLL
+            vvelLL   = Ucll(3) / rLL
+            velmagLL = sqrt(uvelLL**2 + vvelLL**2)
+            eLL      = Ucll(4)
             PLL      = (gamma - 1.0d0) * (eLL - 0.5d0 * rLL * velmagLL**2)
             
-            ! Left cell (L)
-            rL       = U(1, CL)
-            uL       = U(2, CL) / rL
-            vL       = U(3, CL) / rL
-            velmagL  = sqrt(uL**2 + vL**2)
-            eL       = U(4, CL)
+            ! Left cell (L) - Always live
+            Ucl(:)   = U(:,CL)
+            rL       = Ucl(1)
+            uvelL    = Ucl(2) / rL
+            vvelL    = Ucl(3) / rL
+            velmagL  = sqrt(uvelL**2 + vvelL**2)
+            eL       = Ucl(4)
+            PL       = (gamma - 1.0d0) * (eL - 0.5d0 * rL * velmagL**2)
             
             ! Right cell (R)
-            rR       = U(1, CR)
-            uR       = U(2, CR) / rR
-            vR       = U(3, CR) / rR
-            velmagR  = sqrt(uR**2 + vR**2)
-            eR       = U(4, CR)
+            if (Cr .lt. 1) then
+                Ucr(:)  = Ug(:,i)
+            else
+                Ucr(:)  = U(:,CR)
+            endif
+            rR       = Ucr(1)
+            uvelR    = Ucr(2) / rR
+            vvelR    = Ucr(3) / rR
+            velmagR  = sqrt(uvelR**2 + vvelR**2)
+            eR       = Ucr(4)
+            PR       = (gamma - 1.0d0) * (eR - 0.5d0 * rR * velmagR**2)
             
             ! Right-Right cell (RR)
-            rRR      = U(1, CRR)
-            uRR      = U(2, CRR) / rRR
-            vRR      = U(3, CRR) / rRR
-            velmagRR = sqrt(uRR**2 + vRR**2)
-            eRR      = U(4, CRR)
+            if (CRR .lt. 1) then
+                Ucrr(:)  = Ug(:,i)     ! If R cell doesn't exist, RR won't. Set to ghost at R
+            elseif (CRR .gt. nc) then
+                Ucrr(:)  = Ug(:,CRR)   ! If RR is a ghost cell, set to ghost at RR
+            else 
+                Ucrr(:)  = U(:,CRR)
+            endif
+            rRR      = Ucrr(1)
+            uvelRR   = Ucrr(2) / rRR
+            vvelRR   = Ucrr(3) / rRR
+            velmagRR = sqrt(uvelRR**2 + vvelRR**2)
+            eRR      = Ucrr(4)
             PRR      = (gamma - 1.0d0) * (eRR - 0.5d0 * rRR * velmagRR**2)
 
             ! Initialize slopes
             deltaL = 0.0d0
             deltaR = 0.0d0
-            phi = 1.0d0  ! Default limiter value
             
             ! Interior Face - All have 2 cell neighbors
             if (face%ftype(i) == 0) then
+
+                ! Face-centered difference (always needed)
+                delta_face(:) = U(:,CR) - U(:,CL)
+
+                pgrad(i) = (PR - PL) / min(PR, PL)
+                wt(i) = 1.0d0 / (1.0d0 + pgrad(i)**2)
+
                 ! Compute slopes for left cell (CL)
-                if (CLL > 0) then
-                    deltaL(:) = U(:,CL) - U(:,CLL)
+                if (CLL > 0 .and. CLL <= ugrid%nc)then
+                    deltaL(:) = Ucl(:) - Ucll(:)
                 else
-                    print *, "Check Cell connectivity. Second neighbor missing for interior face."
+                    deltaL(:) = delta_face(:)
+                    ! print *, "Check Cell connectivity. Second neighbor missing for interior face."
                 end if
                 
                 ! Compute slopes for right cell (CR)
-                if (CRR > 0) then
-                    deltaR(:) = U(:,CRR) - U(:,CR)
+                if (CRR > 0 .and. CRR <= ugrid%nc) then
+                    deltaR(:) = Ucrr(:) - Ucr(:)
                 else
-                    print *, "Check Cell connectivity. Second neighbor missing for interior face."
+                    deltaR(:) = delta_face(:)
+                    ! print *, "Check Cell connectivity. Second neighbor missing for interior face."
                 end if
                 
-                ! Face-centered difference for limiting
-                delta_face(:) = U(:,CR) - U(:,CL)
-                
-                ! Apply limiter to each variable
+                ! Apply limiter to left state
                 if (limiter_type > 0) then
                     do k = 1, 4
                         if (abs(delta_face(k)) > eps) then
-                            r_ratio(k) = (U(k,CL) - U(k, CLL)) / (U(k,CR) - U(k,CL))
-                            call limiter(r_ratio(k), phi(k), limiter_type)
+                            r_ratio(k) = deltaL(k) / delta_face(k)
+                            call limiter(r_ratio(k), phi_L(k), limiter_type)
                         else
-                            phi(k) = 0.0d0  ! No variation - use zero slope
+                            phi_L(k) = 0.0d0
                         end if
                     end do
-                else
-                    print *, "Warning: Calling MUSCL with no Limiter."
-                    phi(:) = 1.0d0  ! No limiting
+                end if
+                
+                ! Apply limiter to right state
+                if (limiter_type > 0) then
+                    do k = 1, 4
+                        if (abs(delta_face(k)) > eps) then
+                            r_ratio(k) = deltaR(k) / delta_face(k)
+                            call limiter(r_ratio(k), phi_R(k), limiter_type)
+                        else
+                            phi_R(k) = 0.0d0
+                        end if
+                    end do
                 end if
                 
                 ! Reconstruct left and right states at face
-                UL(:,i) = U(:,CL) + 0.50d0*phi(:) * deltaL(:)
-                UR(:,i) = U(:,CR) - 0.50d0*phi(:) * deltaR(:)
+                UL(:,i) = U(:,CL) + 0.5d0 * phi_L(:) * delta_face(:)
+                UR(:,i) = U(:,CR) - 0.5d0 * phi_R(:) * delta_face(:)
                 
-                ! CRITICAL: Ensure physical values (positive density and pressure)
-                call enforce_physical_bounds(UL(:,i), U(:,CL), rho_min, P_min)
-                call enforce_physical_bounds(UR(:,i), U(:,CR), rho_min, P_min)
+                ! ! CRITICAL: Ensure physical values (positive density and pressure)
+                ! call enforce_physical_bounds(UL(:,i), U(:,CL), rho_min, P_min)
+                ! call enforce_physical_bounds(UR(:,i), U(:,CR), rho_min, P_min)
                 
             !-----------------------------------------------------------
             ! BOUNDARY FACE: Only CL exists (use first-order at boundaries)
@@ -149,7 +190,7 @@ contains
             else
                 ! For boundary faces, use first-order (safer and BC will be applied anyway)
                 UL(:,i) = U(:,CL)
-                UR(:,i) = U(:,CL)
+                UR(:,i) = Ug(:,i)
             end if
         end do
         
