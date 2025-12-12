@@ -6,13 +6,12 @@ module TwoD_SS
 
     contains
 
-    subroutine makeghosts(ugrid, face, fconn, U, gamma, Ug, gxc, M, r0, P0, T0, Tw)
+    subroutine makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0, Tw)
         type(UGridType), intent(in) :: ugrid
         type(FaceType), intent(in)  :: face
         type(FaceConn), intent(in)  :: fconn
         real(8), intent(in)         :: U(4, ugrid%nc), gamma, M
         real(8), intent(out)        :: Ug(4, ugrid%nf)
-        real(8), intent(out)        :: gxc(2, ugrid%nf)
         integer                     :: i, nif, nf, ng, CL, CR
         real(8)                     :: nx, ny, Ucl(4), r, uvel, vvel, E, P, c, un, uR, vR, u_in
         real(8)                     :: r0, P0, T0, Tw, T, TR, rg, PR
@@ -31,9 +30,6 @@ module TwoD_SS
             CL = fconn%CL(i)
             CR = fconn%CR(i)
             Ucl(:) = U(:, CL)
-
-            gxc(1, i) = 2 * face%fcx(i) - ugrid%xce(1, CL)
-            gxc(2, i) = 2 * face%fcy(i) - ugrid%xce(2, CL)
 
             r = Ucl(1)
             uvel = Ucl(2)/r
