@@ -14,84 +14,101 @@ module TwoD_SS
         real(8), intent(out)        :: Ug(4, ugrid%nf)
         integer                     :: i, nif, nf, ng, CL, CR
         real(8)                     :: nx, ny, Ucl(4), r, uvel, vvel, E, P, c, un, uR, vR, u_in
-        real(8)                     :: r0, P0, T0, Tw, T, TR, rg, PR
+        real(8)                     :: r0, P0, T0, Tw, T, TR, rg, PR, R_gas=287.0d0
 
-        nf  = ugrid%nf
-        nif = ugrid%nif
-        ng  = ugrid%ng
+            nf  = ugrid%nf
+            nif = ugrid%nif
+            ng  = ugrid%ng
 
-        Ug(:,:) = 0.0d0
-        ! open(unit=99, file='ghost_cells_iteration1.txt', status='replace', action='write')
-        ! Loop through all boundary faces
-        do i = nif+1, nf
-            ! --- Unpack CL state ---
-            nx = face%nx(i)
-            ny = face%ny(i)
-            CL = fconn%CL(i)
-            CR = fconn%CR(i)
-            Ucl(:) = U(:, CL)
+            Ug(:,:) = 0.0d0
+            
+            ! Loop through all boundary faces
+            do i = nif+1, nf
+                nx = face%nx(i)
+                ny = face%ny(i)
+                CL = fconn%CL(i)
+                CR = fconn%CR(i)
+                Ucl(:) = U(:, CL)
 
-            r = Ucl(1)
-            uvel = Ucl(2)/r
-            vvel = Ucl(3)/r
-            E = Ucl(4)
-            P = (gamma-1d0)*(E - 0.5d0*r*(uvel*uvel + vvel*vvel))
-            c = sqrt(gamma*P / r)
-            T = P / (287 * r)
+                r = Ucl(1)
+                uvel = Ucl(2)/r
+                vvel = Ucl(3)/r
+                E = Ucl(4)
+                P = (gamma-1.0d0)*(E - 0.5d0*r*(uvel*uvel + vvel*vvel))
+                c = sqrt(gamma*P / r)
+                T = P / (R_gas * r)
+                un = uvel*nx + vvel*ny
 
-            ! compute normal component (no extra -1 here)
-            un = uvel*nx + vvel*ny
+                if (face%ftype(i) == 1) then
+                    !============================================================
+                    ! SLIP WALL (for inviscid or top boundary)
+                    !============================================================
+                    uR = uvel - 2.0d0*un*nx
+                    vR = vvel - 2.0d0*un*ny
+                    P = (gamma-1.0d0)*(E - 0.5d0*r*(uR*uR + vR*vR))
 
-            if (face%ftype(i) == 1) then
-                ! Wall (inviscid slip, no-penetration)
-                ! reflect normal component: uR = uL - 2*(uL·n)*n
-                uR = uvel - 2d0*un*nx
-                vR = vvel - 2d0*un*ny
+                    Ug(1, i) = r
+                    Ug(2, i) = r*uR
+                    Ug(3, i) = r*vR
+                    Ug(4, i) = P/(gamma-1.0d0) + 0.5d0*r*(uR*uR + vR*vR)
 
-                P = (gamma-1d0)*(E - 0.5d0*r*(uR*uR + vR*vR))
+                elseif (face%ftype(i) == 2) then
+                    !============================================================
+                    ! INFLOW
+                    !============================================================
+                    u_in = M * sqrt(gamma * P0 / r0)
+                    Ug(1, i) = r0
+                    Ug(2, i) = r0 * u_in
+                    Ug(3, i) = 0.0d0
+                    Ug(4, i) = P0 / (gamma - 1) + 0.5d0 * r0 * u_in*u_in
 
-                ! fill ghost conserved variables
-                Ug(1, i) = r
-                Ug(2, i) = r*uR
-                Ug(3, i) = r*vR
-                Ug(4, i) = P/(gamma-1d0) + 0.5d0*r*(uR*uR + vR*vR)
-
-            elseif (face%ftype(i) == 2) then
-                ! Inlet (unchanged) -- make sure r0,P0 are set
-                u_in = M * sqrt(gamma * P0 / r0)
-                Ug(1, i) = r0
-                Ug(2, i) = r0 * u_in
-                Ug(3, i) = 0.0d0
-                Ug(4, i) = P0 / (gamma - 1) + 0.5d0 * r0 * u_in*u_in
-
-            elseif (face%ftype(i) == 3) then
-                Ug(:,i)  = Ucl(:)
-            elseif (face%ftype(i) == 10) then
-                ! No-slip wall boundary
-                ! For inviscid flux, treat like slip wall but with no-slip BC ready for viscous
-                
-                ! Reflect normal velocity component (like slip wall)
-                uR = uvel - 2.0d0*un*nx
-                vR = vvel - 2.0d0*un*ny
-                
-                ! For inviscid solver, use adiabatic wall (no heat flux)
-                ! This means temperature is extrapolated from interior
-                TR = T
-                
-                ! Pressure extrapolation
-                PR = P
-                
-                ! Ghost density from ideal gas law
-                rg = PR / (287.0d0 * TR)
-                
-                ! Ghost conserved variables
-                Ug(1, i) = rg
-                Ug(2, i) = rg * uR
-                Ug(3, i) = rg * vR
-                Ug(4, i) = PR/(gamma-1.0d0) + 0.5d0*rg*(uR*uR + vR*vR)
-            end if
+                elseif (face%ftype(i) == 3) then
+                    !============================================================
+                    ! OUTFLOW (supersonic)
+                    !============================================================
+                    Ug(:,i) = Ucl(:)
+                    
+                elseif (face%ftype(i) == 10) then
+                    !============================================================
+                    ! NO-SLIP WALL (viscous wall)
+                    !============================================================
+                    ! For NO-SLIP: Ghost velocities are NEGATIVE of interior
+                    ! This ensures arithmetic average at face = 0
+                    uR = -uvel
+                    vR = -vvel
+                    
+                    ! Temperature: Adiabatic wall (no heat flux)
+                    ! Ghost temperature = interior temperature
+                    TR = T
+                    
+                    ! Pressure: Extrapolate (zero normal gradient)
+                    PR = P
+                    
+                    ! Density from ideal gas law
+                    rg = PR / (R_gas * TR)
+                    
+                    ! Conserved variables
+                    Ug(1, i) = rg
+                    Ug(2, i) = rg * uR
+                    Ug(3, i) = rg * vR
+                    Ug(4, i) = PR/(gamma-1.0d0) + 0.5d0*rg*(uR*uR + vR*vR)
+                    
+                end if
         end do
     end subroutine
+
+    ! subroutine viscghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0, Tw)
+    !     type(UGridType), intent(in) :: ugrid
+    !     type(FaceType), intent(in)  :: face
+    !     type(FaceConn), intent(in)  :: fconn
+    !     real(8), intent(in)         :: U(4, ugrid%nc), gamma, M
+    !     real(8), intent(out)        :: Ug(4, ugrid%nf)
+    !     integer                     :: i, nif, nf, ng, CL, CR
+    !     real(8)                     :: nx, ny, Ucl(4), r, uvel, vvel, E, P, c, un, uR, vR, u_in
+    !     real(8)                     :: r0, P0, T0, Tw, T, TR, rg, PR, R_gas=287.0d0
+
+
+    ! end subroutine
 
     subroutine implicit_BC(ugrid, face, fconn, cconn, E_mat)
         type(UGridType), intent(in) :: ugrid
@@ -295,7 +312,7 @@ module TwoD_SS
             F(:,i) = (matmul(Ap(:,:,i), U(:,CL)) + matmul(Am(:,:,i), Ucr(:))) * Face%Sf(i)
 
             ! Strongly impose boundary conditions at slip walls
-            if (face%ftype(i) == 1) then
+            if (face%ftype(i) == 1 .or. face%ftype(i) == 10) then
                 F(1,i) = 0.0d0
                 F(2,i) = PL*nx*Face%Sf(i)
                 F(3,i) = PL*ny*Face%Sf(i)

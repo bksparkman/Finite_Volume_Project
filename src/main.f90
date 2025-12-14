@@ -14,9 +14,9 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=50, Ny=25, nc
+    integer              :: Nx=50, Ny=50, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
-    real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
+    real(8), parameter   :: Lx = 1.0d0, Ly = 0.1d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
     character(len=100)   :: gridfile, ifacefile, jfacefile, cellfile
 
@@ -59,7 +59,7 @@ program FVM_Project
     ! 1 for rectangular, uniform grid
     ! 2 for Ramp
     ! 3 for Cylinder
-    probflag = 2
+    probflag = 3
     ! 0 for SS
     ! 1 for Ramp
     ! 2 for Cylinder
@@ -75,12 +75,12 @@ program FVM_Project
     ! 0=none, 1=minmod, 2=vanLeer, 3=superbee
     iflux     = 1
     ! 1=first-order, 2=second-order
-    ivisc     = 0
+    ivisc     = 1
     ! 0=inviscid, 1 = viscous
     
     time        = 0.0d0
     CFL         = 0.90d0
-    nstop       = 5000
+    nstop       = 10000
     nplot       = 500  ! Write output every 50 iterations
 
     if (gridflag == 1) then
@@ -139,7 +139,7 @@ program FVM_Project
     ! After ugrid is filled in
     allocate(U(4, ugrid%nc))
     allocate(res(4, ugrid%nc), U_old(4, ugrid%nc), V(4,ugrid%nc))
-    allocate(F(4, ugrid%nf), Ap(4,4,ugrid%nf), Am(4,4,ugrid%nf))
+    allocate(F(4, ugrid%nf), Fv(4, ugrid%nf), Ap(4,4,ugrid%nf), Am(4,4,ugrid%nf))
     allocate(r(ugrid%nc), uvel(ugrid%nc), vvel(ugrid%nc), velmag(ugrid%nc))
     allocate(E(ugrid%nc), P(ugrid%nc), c(ugrid%nc), ho(ugrid%nc))
     allocate(Ug(4, ugrid%nf))
@@ -184,7 +184,7 @@ program FVM_Project
     print *, 'Number of cells = ', ugrid%nc
     print *, 'Number of faces = ', ugrid%nf
 
-    dx      = minval(ugrid%vol(:))
+    dx      = (minval(ugrid%vol(:)))*50
     nc      = ugrid%nc
     print *, "Minimum cell volume is ", dx
     print *, "Number of cells is ",     nc
@@ -200,16 +200,22 @@ program FVM_Project
     do i = 1, nstop
         U_old(:,:) = U(:,:)
         rho_residual(:) = 0.0d0
-        ! if (i == 2000) then
+        ! if (i == 200) then
         !     CFL = 20.0d0
-        ! elseif (i == 4000) then
+        ! elseif (i == 400) then
         !     CFL = 25.0d0
-        ! elseif (i == 6000) then
+        ! elseif (i == 600) then
         !     CFL = 30.0d0
-        ! elseif (i == 8000) then
+        ! elseif (i == 800) then
         !     CFL = 40.0d0
-        ! elseif (i == 10000) then
-        !     CFL = 50.0d0
+        ! ! elseif (i == 1000) then
+        ! !     CFL = 50.0d0
+        ! ! elseif (i == 1200) then
+        ! !     CFL = 65.0d0
+        ! ! elseif (i == 5000) then
+        ! !     CFL = 100.0d0   
+        ! ! elseif (i == 2000) then
+        ! !     CFL = 500.0d0
         ! end if
 
         call compute_timestep(dx, CFL, gamma, U, dt, ugrid)
@@ -230,7 +236,7 @@ program FVM_Project
 
         if (ivisc .eq. 1) then
             call viscFlux(U, ugrid, face, fconn, gamma, Ug, Fv)
-            F(:,:) = F(:,:) - Fv(:,:)
+            F(:,:) = F(:,:) + Fv(:,:)
         end if
 
         !Returns Flux * Face Area. Need to multiply by dt/Vol
