@@ -428,6 +428,219 @@ contains
 
     end subroutine cylinder_grid
 
+    subroutine flatplate_grid(grid, Nx, Ny, Lx, Ly, ftype_i, ftype_j, zn_i, zn_j)
+        implicit none
+        type(GridType), intent(out) :: grid
+        integer, intent(in) :: Nx, Ny
+        real(8), intent(in) :: Lx, Ly
+        integer, allocatable, intent(out):: ftype_i(:,:), ftype_j(:,:), zn_i(:,:), zn_j(:,:)
+        
+        real(8) :: dx, dymin, kappa_fm, kappa_cm, D, y1
+        real(8) :: a1, b1, c1, s1, V1
+        real(8) :: a2, b2, c2, s2, V2
+        integer :: i, j, k, kmax, Nyfm, Nycm
+        real(8), allocatable :: y(:)
+        real(8) :: yfm, ycm
+        
+        ! ============================================
+        ! TWO-REGION STRETCHING PARAMETERS
+        ! ============================================
+        D = Ly                       ! Total domain height
+        kmax = 50                    ! Max iterations for Newton's method
+        
+        ! Fine mesh region (near wall)
+        Nyfm = Ny / 2                ! Number of cells in fine mesh
+        yfm = 0.008d0                ! Height of fine mesh region
+        dymin = 1.0d-6  ! Target first cell height
+        y1 = 0.0d0                   ! Starting y-coordinate (wall)
+        kappa_fm = 1.0d0             ! Initial guess for fine mesh kappa
+        
+        ! Coarse mesh region (outer region)
+        Nycm = Ny - Nyfm             ! Number of cells in coarse mesh
+        ycm = D - yfm                ! Height of coarse mesh region
+        kappa_cm = 1.0d0             ! Initial guess for coarse mesh kappa
+        
+        ! Uniform spacing in x-direction
+        dx = Lx / Nx
+        
+        ! Allocate grid arrays
+        allocate(grid%x(Nx+1, Ny+1))
+        allocate(grid%y(Nx+1, Ny+1))
+        allocate(grid%xc(Nx, Ny))
+        allocate(grid%yc(Nx, Ny))
+        allocate(grid%vol(Nx, Ny))
+        allocate(zn_i(Nx+1, Ny), ftype_i(Nx+1, Ny))
+        allocate(zn_j(Nx, Ny+1), ftype_j(Nx, Ny+1))
+        allocate(y(Ny+1))
+        
+        grid%Nx = Nx
+        grid%Ny = Ny
+        
+        ! ============================================
+        ! FINE MESH REGION - Newton's method to find kappa_fm
+        ! ============================================
+        print *, '=== Fine Mesh Region ==='
+        print *, 'Target dymin =', dymin
+        print *, 'Fine mesh height (yfm) =', yfm
+        print *, 'Number of fine mesh cells =', Nyfm
+        
+        do k = 1, kmax
+            kappa_fm = kappa_fm - ffun(kappa_fm, dymin, yfm, Nyfm, y1) / &
+                                dfun(kappa_fm, yfm, Nyfm, y1)
+            if (abs(ffun(kappa_fm, dymin, yfm, Nyfm, y1)) < 1.0d-12) exit
+        end do
+        print *, 'Fine mesh kappa_fm =', kappa_fm, ' converged after ', k, ' iterations'
+        
+        ! Build fine mesh y-coordinates (j = 1 to Nyfm+1)
+        do j = 1, Nyfm + 1
+            y(j) = y1 + yfm * (exp(kappa_fm * real(j, kind=8) / real(Nyfm, kind=8)) - 1.0d0) &
+                        / (exp(kappa_fm) - 1.0d0)
+        end do
+        
+        print *, 'Fine mesh: y(1)  =', y(1)
+        print *, 'Fine mesh: y(2)  =', y(2), '  dy(1) =', y(2)-y(1)
+        print *, 'Fine mesh: y(Nyfm+1) =', y(Nyfm+1), ' (should be ~', yfm, ')'
+        
+        ! ============================================
+        ! COARSE MESH REGION - Newton's method to find kappa_cm
+        ! ============================================
+        print *, ''
+        print *, '=== Coarse Mesh Region ==='
+        print *, 'Coarse mesh height (ycm) =', ycm
+        print *, 'Number of coarse mesh cells =', Nycm
+        
+        ! Target first spacing in coarse region (use last spacing from fine region as starting point)
+        ! Or specify a different target if desired
+        
+        do k = 1, kmax
+            kappa_cm = kappa_cm - ffun(kappa_cm, y(Nyfm+1)-y(Nyfm), ycm, Nycm, yfm) / &
+                                dfun(kappa_cm, ycm, Nycm, yfm)
+            if (abs(ffun(kappa_cm, y(Nyfm+1)-y(Nyfm), ycm, Nycm, yfm)) < 1.0d-12) exit
+        end do
+        print *, 'Coarse mesh kappa_cm =', kappa_cm, ' converged after ', k, ' iterations'
+        
+        ! Build coarse mesh y-coordinates (j = Nyfm+2 to Ny+1)
+        do j = Nyfm + 2, Ny + 1
+            k = j - Nyfm - 1  ! Index in coarse region (1 to Nycm+1)
+            y(j) = yfm + ycm * (exp(kappa_cm * real(k+1, kind=8) / real(Nycm, kind=8)) - 1.0d0) &
+                        / (exp(kappa_cm) - 1.0d0)
+        end do
+        
+        print *, 'Coarse mesh: y(Nyfm+2) =', y(Nyfm+2), '  dy =', y(Nyfm+2)-y(Nyfm+1)
+        print *, 'Coarse mesh: y(Ny+1) =', y(Ny+1), ' (should be ~', D, ')'
+        print *, ''
+        
+        ! ============================================
+        ! GENERATE NODE COORDINATES
+        ! ============================================
+        do j = 1, Ny+1
+            do i = 1, Nx+1
+                grid%x(i, j) = (i - 1) * dx
+                grid%y(i, j) = y(j)
+            end do
+        end do
+        
+        ! ============================================
+        ! COMPUTE CELL CENTERS AND VOLUMES
+        ! ============================================
+        do j = 1, Ny
+            do i = 1, Nx
+                grid%xc(i,j) = 0.25d0*(grid%x(i,j)+grid%x(i+1,j)+grid%x(i,j+1)+grid%x(i+1,j+1))
+                grid%yc(i,j) = 0.25d0*(grid%y(i,j)+grid%y(i+1,j)+grid%y(i,j+1)+grid%y(i+1,j+1))
+
+                ! Work on Volumes
+                a1 = sqrt((grid%x(i+1,j) - grid%x(i,j))**2 + (grid%y(i+1,j) - grid%y(i,j))**2)
+                b1 = sqrt((grid%x(i+1,j+1) - grid%x(i,j))**2 + (grid%y(i+1,j+1) - grid%y(i,j))**2)
+                c1 = sqrt((grid%x(i+1,j+1) - grid%x(i+1,j))**2 + (grid%y(i+1,j+1) - grid%y(i+1,j))**2)
+                s1 = (a1 + b1 + c1) / 2
+                V1 = sqrt(s1*(s1-a1)*(s1-b1)*(s1-c1))
+                
+                a2 = sqrt((grid%x(i,j+1) - grid%x(i,j))**2 + (grid%y(i,j+1) - grid%y(i,j))**2)
+                b2 = b1
+                c2 = sqrt((grid%x(i+1,j+1) - grid%x(i,j+1))**2 + (grid%y(i+1,j+1) - grid%y(i,j+1))**2)
+                s2 = (a2 + b2 + c2) / 2
+                V2 = sqrt(s2*(s2-a2)*(s2-b2)*(s2-c2))
+
+                grid%vol(i, j) = V1 + V2
+            end do
+        end do
+        
+        ! ============================================
+        ! SET UP ZONES AND FACE TYPES
+        ! ============================================
+        ! i-faces (vertical faces)
+        do j = 1, Ny
+            do i = 1, Nx+1
+                if (i == 1) then
+                    zn_i(i, j) = 1           ! Left boundary (inflow)
+                    ftype_i(i, j) = 2        ! Inflow BC
+                else if (i == Nx+1) then
+                    zn_i(i, j) = 2           ! Right boundary (outflow)
+                    ftype_i(i, j) = 3        ! Supersonic outflow BC
+                else
+                    zn_i(i, j) = 0           ! Interior face
+                    ftype_i(i, j) = 0
+                end if
+            end do
+        end do
+        
+        ! j-faces (horizontal faces)
+        do j = 1, Ny+1
+            do i = 1, Nx
+                if (j == 1) then
+                    zn_j(i, j) = 3           ! Bottom boundary (wall)
+                    ftype_j(i, j) = 1       ! No-slip wall BC
+                else if (j == Ny+1) then
+                    zn_j(i, j) = 4           ! Top boundary (farfield)
+                    ftype_j(i, j) = 1        ! Slip Wall BC
+                else
+                    zn_j(i, j) = 0           ! Interior face
+                    ftype_j(i, j) = 0
+                end if
+            end do
+        end do
+        
+        print *, 'Flat plate grid generated: ', Nx, ' x ', Ny
+        print *, 'Fine region: ', Nyfm, ' cells from y=0 to y=', yfm, ' with kappa=', kappa_fm
+        print *, 'Coarse region: ', Nycm, ' cells from y=', yfm, ' to y=', D, ' with kappa=', kappa_cm
+        print *, 'Domain: Lx =', Lx, ', Ly =', Ly
+        print *, 'Wall spacing: dymin =', dymin
+        
+        deallocate(y)
+        
+    contains
+
+        ! f(kappa) = target_dymin − actual_first_spacing
+        real(8) function ffun(kappa, dymin, D, N, y_start) result(res)
+            implicit none
+            real(8), intent(in) :: kappa, dymin, D, y_start
+            integer, intent(in) :: N
+            real(8) :: num, den, dy
+
+            num = exp(kappa/real(N,8)) - 1.0d0
+            den = exp(kappa) - 1.0d0
+
+            dy = D * num / den
+            res = dymin - dy
+        end function ffun
+
+        ! df/dkappa — derivative matched to above ffun
+        real(8) function dfun(kappa, D, N, y_start) result(res)
+            implicit none
+            real(8), intent(in) :: kappa, D, y_start
+            integer, intent(in) :: N
+            real(8) :: num, den, dnum, dden
+
+            num  = exp(kappa/real(N,8)) - 1.0d0
+            den  = exp(kappa) - 1.0d0
+            dnum = exp(kappa/real(N,8)) / real(N,8)
+            dden = exp(kappa)
+
+            res = -D * (dnum*den - num*dden) / (den*den)
+        end function dfun
+
+    end subroutine flatplate_grid
+
     subroutine unwrapgrid(grid, ugrid)
         implicit none
         type(GridType), intent(in)   :: grid

@@ -54,10 +54,11 @@ program FVM_Project
     T0      = P0 / (r0 * 287)
     !M       = 2.5d0
 
-    gridflag = 2
+    gridflag = 4
     ! 1 for rectangular, uniform grid
     ! 2 for Ramp
     ! 3 for Cylinder
+    ! 4 for Flat Plate
     probflag = gridflag - 1
     ! 0 for SS
     ! 1 for Ramp
@@ -101,7 +102,11 @@ program FVM_Project
         stretchFactor = 1.0d0
         call cylinder_grid(grid, Nx, Ny, Rcyl, Rox, Roy, theta, stretchFactor, ftype_i, ftype_j, zn_i, zn_j)
         open(10, file='cyl_grid.dat', status='replace', action='write')
-        open(11, file='cyl_gridcc.dat', status='replace', action='write')    
+        open(11, file='cyl_gridcc.dat', status='replace', action='write')  
+    elseif (gridflag == 4) then
+        call flatplate_grid(grid, Nx, Ny, Lx, Ly, ftype_i, ftype_j, zn_i, zn_j)  
+        open(10, file='fp_grid.dat', status='replace', action='write')
+        open(11, file='fp_gridcc.dat', status='replace', action='write') 
     end if
 
     do j = 1, grid%Ny+1
@@ -153,6 +158,9 @@ program FVM_Project
     elseif (probflag .eq. 2) then
         M = 5.0d0
         call initialize_cyl(ugrid, U, r0, P0, gamma, M) 
+    elseif (probflag .eq. 3) then
+        M = 1.5d0
+        call initialize_FP(ugrid, U, r0, P0, gamma, M)
     end if
 
     ! Write initial condition to separate file
