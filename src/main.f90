@@ -13,7 +13,7 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=50, Ny=50, nc
+    integer              :: Nx=100, Ny=50, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -54,7 +54,7 @@ program FVM_Project
     T0      = P0 / (r0 * 287)
     !M       = 2.5d0
 
-    gridflag = 3
+    gridflag = 2
     ! 1 for rectangular, uniform grid
     ! 2 for Ramp
     ! 3 for Cylinder
@@ -63,7 +63,7 @@ program FVM_Project
     ! 1 for Ramp
     ! 2 for Cylinder
     ! Mach numbers set in initialization
-    tflag    = 3
+    tflag    = 2
     ! 1 for Explicit Euler
     ! 2 for Implicit
     ! 3 for RK3
@@ -78,7 +78,7 @@ program FVM_Project
     
     time        = 0.0d0
     CFL         = 0.9d0
-    nstop       = 25000
+    nstop       = 5000
     nplot       = 500  ! Write output every 50 iterations
 
     if (gridflag == 1) then
@@ -174,7 +174,8 @@ program FVM_Project
     print *, 'Number of cells = ', ugrid%nc
     print *, 'Number of faces = ', ugrid%nf
 
-    dx      = minval(ugrid%vol(:))
+    dx      = (minval(ugrid%vol(:)))
+
     nc      = ugrid%nc
     print *, "Minimum cell volume is ", dx
     print *, "Number of cells is ",     nc
@@ -222,21 +223,25 @@ program FVM_Project
             ! ============================================
             ! IMPLICIT
             ! ============================================
-            ! if (i == 200) then
-            !     CFL = 2.0d0
-            ! elseif (i == 400) then
-            !     CFL = 10.0d0
-            ! elseif (i == 600) then
-            !     CFL = 30.0d0
-            ! elseif (i == 800) then
-            !     CFL = 40.0d0
-            ! elseif (i == 1000) then
-            !     CFL = 50.0d0
-            ! elseif (i == 1200) then
-            !     CFL = 100.0d0
+            if (i == 200) then
+                CFL = 2.0d0
+            elseif (i == 400) then
+                CFL = 10.0d0
+            elseif (i == 600) then
+                CFL = 30.0d0
+            elseif (i == 800) then
+                CFL = 40.0d0
+            elseif (i == 1000) then
+                CFL = 50.0d0
+            elseif (i == 1200) then
+                CFL = 60.0d0
             ! elseif (i == 1500) then
-            !     CFL = 150.0d0
-            ! end if
+            !     CFL = 75.0d0
+            ! elseif (i == 2000) then
+            !     CFL = 100.0d0
+            ! elseif (i == 2500) then
+            !     CFL = 125.0d0
+            end if
             
             call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
             
