@@ -177,7 +177,7 @@ contains
                 end if
                 
                 ! Reconstruct left and right states at face
-                UL(:,i) = U(:,CL) + 0.5d0 * phi_L(:) * delta_face(:)
+                UL(:,i) = U(:,CL) + 0.5d0 * phi_L(:) * deltaL(:)
                 UR(:,i) = U(:,CR) - 0.5d0 * phi_R(:) * delta_face(:)
                 
                 ! ! CRITICAL: Ensure physical values (positive density and pressure)

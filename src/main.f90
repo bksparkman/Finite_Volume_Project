@@ -13,7 +13,7 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=100, Ny=50, nc
+    integer              :: Nx=300, Ny=10, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -71,14 +71,14 @@ program FVM_Project
     iuem      = 1
     ! 0 for Standard MSW1
     ! 1 for MSW1 with MUSCL
-    lim       = 1
+    lim       = 2
     ! 0=none, 1=minmod, 2=vanLeer, 3=superbee
-    iflux     = 2
+    iflux     = 1
     ! 1=first-order, 2=second-order
     
     time        = 0.0d0
     CFL         = 0.9d0
-    nstop       = 5000
+    nstop       = 10000
     nplot       = 500  ! Write output every 50 iterations
 
     if (gridflag == 1) then
@@ -228,15 +228,15 @@ program FVM_Project
             elseif (i == 400) then
                 CFL = 10.0d0
             elseif (i == 600) then
-                CFL = 30.0d0
+                CFL = 25.0d0
             elseif (i == 800) then
                 CFL = 40.0d0
             elseif (i == 1000) then
                 CFL = 50.0d0
             elseif (i == 1200) then
                 CFL = 60.0d0
-            ! elseif (i == 1500) then
-            !     CFL = 75.0d0
+            elseif (i == 1500) then
+                CFL = 75.0d0
             ! elseif (i == 2000) then
             !     CFL = 100.0d0
             ! elseif (i == 2500) then
