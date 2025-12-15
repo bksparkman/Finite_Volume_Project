@@ -451,7 +451,7 @@ contains
         ! Fine mesh region (near wall)
         Nyfm = Ny / 2                ! Number of cells in fine mesh
         yfm = 0.008d0                ! Height of fine mesh region
-        dymin = 0.2d0 * yfm / real(Nyfm - 1, 8)  ! Target first cell height
+        dymin = 1.0d-6  ! Target first cell height
         y1 = 0.0d0                   ! Starting y-coordinate (wall)
         kappa_fm = 1.0d0             ! Initial guess for fine mesh kappa
         

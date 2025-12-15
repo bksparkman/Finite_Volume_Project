@@ -1,6 +1,5 @@
 !================================================================
-! COMPLETE TLNS IMPLEMENTATION MODULE
-! Thin-Layer Navier-Stokes with viscous flux calculation
+! THIN-LAYER NAVIER-STOKES WITH DEBUGGING (fixed)
 !================================================================
 module visc_fluxes
     use makegrid
@@ -8,489 +7,347 @@ module visc_fluxes
     
 contains
 
-    !================================================================
-    ! Subroutine to compute the M matrices for Viscous Explicit Fluxes
-    !================================================================
-    subroutine viscMat()
-        implicit none
-
-
-        Prandtl = 0.71d0
-        cp      = 1005.0d0
-        mu      = 1.458d-6      ! Need to do Sutherland's law
-        lambda_v= -2.0d0 / 3.0d0 * mu
-        kappa   = mu * cp / Prandtl
-
-        Mxx(:, :, :) = 0.0d0
-        Mxy(:, :, :) = 0.0d0
-        Myx(:, :, :) = 0.0d0
-        Myy(:, :, :) = 0.0d0
-
-        do i = 1, nf
-            nx = face%nx(i)
-            ny = face%ny(i)
-
-            ! Two conditions. Either boundary face or interior face
-            CL = fconn%CL(i)
-            CR = fconn%CR(i)
-            Ucl(:) = U(:, CL)
-
-            ! gxc(1, i) = 2 * face%fcx(i) - ugrid%xce(1, CL)
-            ! gxc(2, i) = 2 * face%fcy(i) - ugrid%xce(2, CL)
-
-
-
-            ! Mxx, Mxy, Myx, and Myy are independent of whether
-            ! face is interior or boundary. Just reconstruct them
-            ! based on the face state, either from left and right state
-            ! or left and ghost state.
-
-            Mxx(i, 2, 2) = lambda_v + 2.0d0 * mu
-            Mxx(i, 3, 3) = mu
-            Mxx(i, 4, 2) = uface * (lambda_v + 2.0d0 * mu)
-            Mxx(i, 4, 3) = vface * mu
-            Mxx(i, 4, 4) = kappa
-
-            Mxy(i, 2, 3) = lambda_v
-            Mxy(i, 3, 2) = mu
-            Mxy(i, 4, 2) = vface * mu
-            Mxy(i, 4, 3) = uface * lambda_v
-
-            Myx(i, 2, 3) = mu
-            Myx(i, 3, 2) = lambda_v
-            Myx(i, 4, 2) = vface * lambda_v
-            Myx(i, 4, 3) = uface * mu
-
-            Myy(i, 2, 2) = mu
-            Myy(i, 3, 3) = lambda_v + 2.0d0 * mu
-            Myy(i, 4, 2) = uface * mu
-            Myy(i, 4, 3) = vface * (lambda_v + 2.0d0 * mu)
-            Myy(i, 4, 4) = kappa   
-
-            Mdash(i, :, :) = Mxx(i,:,:) * nx ** 2 + (Mxy(i,:,;) + Myx(i,:,:))*nx*ny + Myy(i,:,:) * ny**2
-
-        end if       
-
-
-    end subroutine viscMat
-
-    !================================================================
-    ! MAIN VISCOUS FLUX ROUTINE - COMPLETE IMPLEMENTATION
-    !================================================================
-    subroutine viscflux(U, ugrid, face, fconn, cconn, gamma, &
-                          Re, Prandtl, T_inf, mu_inf, Fv, include_viscous)
+    subroutine viscFlux(U, ugrid, face, fconn, gamma, Ug, Fv)
         implicit none
         type(UGridType), intent(in) :: ugrid
         type(FaceType), intent(in)  :: face
         type(FaceConn), intent(in)  :: fconn
-        type(CellConn), intent(in)  :: cconn
-        real(8), intent(in)  :: U(4, ugrid%nc)
-        real(8), intent(in)  :: gamma, Re, Prandtl, T_inf, mu_inf
-        logical, intent(in)  :: include_viscous
-        real(8), intent(out) :: Fv(4, ugrid%nf)
+        real(8), intent(in)         :: U(4, ugrid%nc)
+        real(8), intent(in)         :: gamma, Ug(4, ugrid%nf)
+        real(8), intent(out)        :: Fv(4, ugrid%nf)
+
+        integer  :: i, nc, nf, CL, CR, n_interior, n_boundary
+        real(8)  :: Prandtl, cp, lambda_v, kappa, mu_face
+        real(8)  :: nx, ny, Sf, dn
+        real(8)  :: Mxx(4,4), Mxy(4,4), Myx(4,4), Myy(4,4), Mdash(4,4)
+        real(8)  :: u_face, v_face, T_face
+        real(8)  :: Ucl(4), Ucr(4)
+        real(8)  :: rL, uL, vL, velmagL, EL, PL, TL
+        real(8)  :: rR, uR, vR, velmagR, ER, PR, TR
+        real(8)  :: W_L(4), W_R(4), dW_dn(4)
+        real(8)  :: xloc(ugrid%nc), yloc(ugrid%nc), gxc(2)
+        real(8), parameter :: R_gas = 287.0d0
         
-        integer :: i, nf, CL, CR
-        real(8) :: nx, ny, Sf
-        real(8) :: rL, uL, vL, TL, PL, muL, EL
-        real(8) :: rR, uR, vR, TR, PR, muR, ER
-        real(8) :: r_face, u_face, v_face, T_face, mu_face
-        real(8) :: dudx, dudy, dvdx, dvdy, dTdx, dTdy
-        real(8) :: du_dn, dv_dn, dT_dn
-        real(8) :: tau_xx, tau_yy, tau_xy, q_n
-        real(8) :: cp, cv, k_thermal
-        real(8) :: dx, dy, dn, R_air
-        
-        ! Gas properties
-        cv = 1.0d0 / (gamma * (gamma - 1.0d0))
-        cp = gamma * cv
-        R_air = 287.051d0
-        
+        ! Diagnostic variables
+        real(8) :: max_Fv_mass, max_Fv_xmom, max_Fv_ymom, max_Fv_energy
+        real(8) :: max_dW(4), max_mu, min_mu, max_dn, min_dn
+        integer :: debug_face
+        logical, save :: first_call = .true.   ! persist between calls
+
+        integer :: k
+        real(8), parameter :: DN_MIN = 1.0d-12
+        real(8), parameter :: T_MIN  = 1.0d-8
+        real(8), parameter :: MU_MAX = 1.0d6
+        real(8), parameter :: FLUX_MAG_MAX = 1.0d12
+
+        nc = ugrid%nc
         nf = ugrid%nf
+
+        ! Physical constants
+        Prandtl = 0.71d0
+        cp = 1005.0d0
+
+        ! Initialize
         Fv(:,:) = 0.0d0
+        xloc(:) = ugrid%xce(1,:)
+        yloc(:) = ugrid%xce(2,:)
         
-        if (.not. include_viscous) return
-        
+        ! Diagnostics initialization
+        max_Fv_mass = 0.0d0
+        max_Fv_xmom = 0.0d0
+        max_Fv_ymom = 0.0d0
+        max_Fv_energy = 0.0d0
+        max_dW = 0.0d0
+        max_mu = 0.0d0
+        min_mu = 1.0d300
+        max_dn = 0.0d0
+        min_dn = 1.0d300
+        n_interior = 0
+        n_boundary = 0
+        debug_face = 100  ! change as needed
+
+        !================================================================
+        ! Loop over all faces
+        !================================================================
         do i = 1, nf
-            CL = fconn%CL(i)
-            CR = fconn%CR(i)
-            
             nx = face%nx(i)
             ny = face%ny(i)
             Sf = face%Sf(i)
 
-            ! Get left state
-            rL = U(1,CL)
-            uL = U(2,CL) / rL
-            vL = U(3,CL) / rL
-            EL = U(4,CL)
-            PL = (gamma - 1.0d0) * (EL - 0.5d0 * rL * (uL**2 + vL**2))
-            TL = PL / (R_air * rL)
-            muL = sutherland_law(TL, T_inf, mu_inf)
+            CL = fconn%CL(i)
+            CR = fconn%CR(i)
 
-            ! Now want to look at right side of faces
-            ! Interior vs. Boundary
-            if (face%ftype(i) .eq. 0) then
-                ! Interior Faces
-                rR = U(1,CR)
-                uR = U(2,CR) / rR
-                vR = U(3,CR) / rR
-                ER = U(4,CR)
+            ! Basic index sanity check for CL
+            if (CL < 1 .or. CL > nc) then
+                print '(A,I6,A,I6)', 'viscFlux: BAD CL index at face ', i, ' CL=', CL
+                stop 1
+            end if
+           
+            !------------------------------------------------------------
+            ! Get left cell state (guard density)
+            !------------------------------------------------------------
+            Ucl(:) = U(:, CL)
+            rL = Ucl(1)
+            if (rL <= 0.0d0 .or. .not.(rL == rL)) then
+                print '(A,I6,A,ES12.5)', 'viscFlux: invalid rL at face ', i, ' rL=', rL
+                stop 1
+            end if
+            uL = Ucl(2) / rL
+            vL = Ucl(3) / rL
+            velmagL = sqrt(uL**2 + vL**2)
+            EL = Ucl(4)
+            PL = (gamma - 1.0d0) * (EL - 0.5d0 * rL * velmagL**2)
+            TL = PL / (R_gas * rL)
+
+            !------------------------------------------------------------
+            ! Get right cell state (interior or boundary)
+            !------------------------------------------------------------
+            if (face%ftype(i) == 0) then
+                ! Interior face
+                n_interior = n_interior + 1
+                ! Check CR validity
+                if (CR < 1 .or. CR > nc) then
+                    print '(A,I6,A,I6)', 'viscFlux: BAD CR index at interior face ', i, ' CR=', CR
+                    stop 1
+                end if
+                Ucr(:) = U(:, CR)
+                dn = sqrt((xloc(CR) - xloc(CL))**2 + (yloc(CR) - yloc(CL))**2)
+                rR = Ucr(1)
+                if (rR <= 0.0d0 .or. .not.(rR == rR)) then
+                    print '(A,I6,A,ES12.5)', 'viscFlux: invalid rR at face ', i, ' rR=', rR
+                    stop 1
+                end if
+                uR = Ucr(2) / rR
+                vR = Ucr(3) / rR
+                ER = Ucr(4)
                 PR = (gamma - 1.0d0) * (ER - 0.5d0 * rR * (uR**2 + vR**2))
-                TR = PR / (R_air * rR)
-                muR = sutherland_law(TR, T_inf, mu_inf)
-
-                ! Average properties at face
-                r_face = 0.5d0 * (rL + rR)
-                u_face = 0.5d0 * (uL + uR)
-                v_face = 0.5d0 * (vL + vR)
-                T_face = 0.5d0 * (TL + TR)
-                mu_face = 0.5d0 * (muL + muR)
-
-                dx = ugrid%xce(1, CR) - ugrid%xce(1, CL)
-                dy = ugrid%xce(2, CR) - ugrid%xce(2, CL)
-                dn = sqrt(dx**2 + dy**2)
-
-            elseif (face%ftype(i) .eq. 10) then
-                ! CHECK FACE TYPE FROM DEFINITION
-                ! Boundary Faces
-                ! No-slip adiabatic wall
-                r_face = rL
-                u_face = 0.0d0
-                v_face = 0.0d0
-                T_face = TL  ! Adiabatic
-                mu_face = muL
-
-                ! Approximate distance to wall
-                dn = sqrt((face%fcx(i) - ugrid%xce(1,CL))**2 + &
-                            (face%fcy(i) - ugrid%xce(2,CL))**2)
-                
-                ! Velocity gradient at wall
-                du_dn = (0.0d0 - uL) / dn
-                dv_dn = (0.0d0 - vL) / dn
-                dT_dn = 0.0d0  ! Adiabatic wall
-
+                TR = PR / (R_gas * rR)
             else
-                ! Farfield or other - zero viscous flux
+                ! Boundary face
+                n_boundary = n_boundary + 1
+                ! use ghost state array (caller must ensure Ug allocated properly)
+                Ucr(:) = Ug(:, i)
+                gxc(1) = 2.0d0 * face%fcx(i) - ugrid%xce(1, CL)
+                gxc(2) = 2.0d0 * face%fcy(i) - ugrid%xce(2, CL)
+                dn = sqrt((gxc(1) - xloc(CL))**2 + (gxc(2) - yloc(CL))**2)
+
+                ! Critical guard on dn
+                if (dn < DN_MIN .or. .not.(dn == dn)) then
+                    print '(A,I6,A,ES12.5)', 'viscFlux: tiny/invalid dn at boundary face ', i, ' dn=', dn
+                    Fv(:,i) = 0.0d0
+                    cycle
+                end if
+
+                ! Example: handle no-slip wall type (ftype == 10) explicitly
+                if (face%ftype(i) == 10) then
+                    ! No-slip wall: set ghost velocities to enforce zero wall velocity
+                    rR = Ucr(1)    ! use ghost density (caller sets sensible ghost density)
+                    uR = -uL
+                    vR = -vL
+                    TR = TL      ! adiabatic wall: mirror temperature
+                    PR = rR * R_gas * TR
+                    ER = PR / (gamma - 1.0d0) + 0.5d0 * rR * (uR**2 + vR**2)
+                else
+                    ! other boundary: use ghost state values
+                    rR = Ucr(1)
+                    if (rR <= 0.0d0 .or. .not.(rR == rR)) then
+                        print '(A,I6,A,ES12.5)', 'viscFlux: invalid ghost rR at face ', i, ' rR=', rR
+                        stop 1
+                    end if
+                    uR = Ucr(2) / rR
+                    vR = Ucr(3) / rR
+                    ER = Ucr(4)
+                    PR = (gamma - 1.0d0) * (ER - 0.5d0 * rR * (uR**2 + vR**2))
+                    TR = PR / (R_gas * rR)
+                end if
+            end if
+
+            ! Track min/max dn
+            max_dn = max(max_dn, dn)
+            min_dn = min(min_dn, dn)
+
+            !------------------------------------------------------------
+            ! Average properties at face for M' matrix
+            !------------------------------------------------------------
+            u_face = 0.5d0 * (uL + uR)
+            v_face = 0.5d0 * (vL + vR)
+            T_face = 0.5d0 * (TL + TR)
+
+            if (T_face < T_MIN .or. .not.(T_face == T_face)) then
+                print '(A,I6,A,ES12.5)', 'viscFlux: tiny/invalid T_face at face ', i, ' T_face=', T_face
+                Fv(:,i) = 0.0d0
                 cycle
-            endif
+            end if
 
-            !========================================================
-            ! STEP 3: Compute stress tensor components
-            !========================================================
-            ! Convert normal gradient to Cartesian gradients
-            ! This is simplified - for full accuracy, need tangential gradients too
-            dudx = du_dn * nx
-            dudy = du_dn * ny
-            dvdx = dv_dn * nx
-            dvdy = dv_dn * ny
-            dTdx = dT_dn * nx
-            dTdy = dT_dn * ny
-            
-            ! Stress tensor (with bulk viscosity = -2/3 * mu)
-            tau_xx = mu_face * (2.0d0 * dudx - (2.0d0/3.0d0) * (dudx + dvdy))
-            tau_yy = mu_face * (2.0d0 * dvdy - (2.0d0/3.0d0) * (dudx + dvdy))
-            tau_xy = mu_face * (dudy + dvdx)
-            
-            ! Thermal conductivity from Prandtl number
-            k_thermal = mu_face * cp / Prandtl
-            
-            ! Heat flux (negative because it's in direction of decreasing T)
-            q_n = -k_thermal * dT_dn
+            ! Sutherland's law
+            call sutherland(T_face, mu_face)
 
-            ! Finally construct Viscous Fluxes
-            Fv(i, 1) = 0.0d0
-            Fv(i, 2) = tau_xx * nx + tau_xy * ny
-            Fv(i, 3) = tau_xy * nx + tau_yy * ny
-            Fv(i, 4) = (tau_xx * nx + tau_xy * ny) * u_face + (tau_xy * nx + tau_yy * ny) * v_face + &
-                        (-k_thermal * (dTdx * nx + dTdy * ny))
+            max_mu = max(max_mu, mu_face)
+            min_mu = min(min_mu, mu_face)
+
+            if (mu_face <= 0.0d0 .or. .not.(mu_face == mu_face)) then
+                print '(A,I6,A,ES12.5)', 'viscFlux: invalid mu at face ', i, ' mu=', mu_face
+                stop 1
+            end if
+
+            if (mu_face > MU_MAX) then
+                print '(A,I6,A,ES12.5)', 'viscFlux: large mu at face ', i, ' mu=', mu_face
+            end if
             
-            ! Multiply by face area to make consistent with inviscid flux
-            Fv(i, :) = Fv(i, :) * face%Sf(i)
-        end do
+            ! Viscous coefficients
+            lambda_v = -2.0d0 / 3.0d0 * mu_face
+            kappa = mu_face * cp / Prandtl
+
+            !------------------------------------------------------------
+            ! Build M matrices
+            !------------------------------------------------------------
+            Mxx = 0.0d0
+            Mxy = 0.0d0
+            Myx = 0.0d0
+            Myy = 0.0d0
+
+            Mxx(2, 2) = lambda_v + 2.0d0 * mu_face
+            Mxx(3, 3) = mu_face
+            Mxx(4, 2) = u_face * (lambda_v + 2.0d0 * mu_face)
+            Mxx(4, 3) = v_face * mu_face
+            Mxx(4, 4) = kappa
+
+            Mxy(2, 3) = lambda_v
+            Mxy(3, 2) = mu_face
+            Mxy(4, 2) = v_face * mu_face
+            Mxy(4, 3) = u_face * lambda_v
+
+            Myx(2, 3) = mu_face         ! <- fixed typo (was 'muface')
+            Myx(3, 2) = lambda_v
+            Myx(4, 2) = v_face * lambda_v
+            Myx(4, 3) = u_face * mu_face
+
+            Myy(2, 2) = mu_face
+            Myy(3, 3) = lambda_v + 2.0d0 * mu_face
+            Myy(4, 2) = u_face * mu_face
+            Myy(4, 3) = v_face * (lambda_v + 2.0d0 * mu_face)
+            Myy(4, 4) = kappa
+
+            !------------------------------------------------------------
+            ! Form rotated M' matrix
+            !------------------------------------------------------------
+            Mdash = Mxx * nx**2 + (Mxy + Myx) * nx * ny + Myy * ny**2
+
+            !------------------------------------------------------------
+            ! Form primitive variable vector W = [ρ, u, v, T]
+            !------------------------------------------------------------
+            W_L(1) = rL
+            W_L(2) = uL
+            W_L(3) = vL
+            W_L(4) = TL
+
+            W_R(1) = rR
+            W_R(2) = uR
+            W_R(3) = vR
+            W_R(4) = TR
+
+            !------------------------------------------------------------
+            ! Compute gradient in normal direction
+            !------------------------------------------------------------
+            dW_dn(:) = (W_R(:) - W_L(:)) / dn
+            
+            ! Track max gradients
+            do k = 1, 4
+                max_dW(k) = max(max_dW(k), abs(dW_dn(k)))
+            end do
+
+            !------------------------------------------------------------
+            ! Viscous flux: Fv = M' * ∂W/∂n * S
+            !------------------------------------------------------------
+            Fv(:, i) = matmul(Mdash, dW_dn) * Sf
+
+         
+            ! Track max fluxes
+            max_Fv_mass = max(max_Fv_mass, abs(Fv(1,i)))
+            max_Fv_xmom = max(max_Fv_xmom, abs(Fv(2,i)))
+            max_Fv_ymom = max(max_Fv_ymom, abs(Fv(3,i)))
+            max_Fv_energy = max(max_Fv_energy, abs(Fv(4,i)))
+            
+            ! If an extremely large flux appears, emit a compact diagnostic
+            if (maxval(abs(Fv(:,i))) > FLUX_MAG_MAX) then
+                print *, 'viscFlux: HUGE Fv at face', i, 'Fv=', Fv(:,i)
+                ! optionally: stop 1
+            end if
+            
+        !     ! One-time detailed debug for a selected face
+        !     if (i == debug_face .and. first_call) then
+        !         print *, '========== DETAILED FACE DEBUG (face', i, ') =========='
+        !         print *, 'Face type:', face%ftype(i)
+        !         print *, 'CL, CR:', CL, CR
+        !         print *, 'Face normal (nx, ny):', nx, ny
+        !         print *, 'Face area Sf:', Sf
+        !         print *, 'Distance dn:', dn
+        !         print *, ''
+        !         print *, 'Left state (L):'
+        !         print *, '  rho_L, u_L, v_L, T_L:', rL, uL, vL, TL
+        !         print *, 'Right state (R):'
+        !         print *, '  rho_R, u_R, v_R, T_R:', rR, uR, vR, TR
+        !         print *, ''
+        !         print *, 'Face averages:'
+        !         print *, '  u_face, v_face, T_face:', u_face, v_face, T_face
+        !         print *, '  mu_face:', mu_face
+        !         print *, '  lambda_v:', lambda_v
+        !         print *, '  kappa:', kappa
+        !         print *, ''
+        !         print *, 'Gradients dW/dn:'
+        !         print *, '  drho/dn, du/dn, dv/dn, dT/dn:', dW_dn
+        !         print *, ''
+        !         print *, 'Viscous flux Fv (after Sf):'
+        !         print *, '  ', Fv(:, i)
+        !         print *, '================================================'
+        !         print *, ''
+        !     end if
+
+        end do  ! faces loop
+
+        ! first_call = .false.
+
+        ! !================================================================
+        ! ! Print diagnostic summary
+        ! !================================================================
+        ! print *, ''
+        ! print *, '========== VISCOUS FLUX DIAGNOSTICS =========='
+        ! print *, 'Interior faces:', n_interior
+        ! print *, 'Boundary faces:', n_boundary
+        ! print *, ''
+        ! print *, 'Distance range:'
+        ! print '(A,1X,ES12.5)', '  min dn: ', min_dn
+        ! print '(A,1X,ES12.5)', '  max dn: ', max_dn
+        ! print *, ''
+        ! print *, 'Viscosity range:'
+        ! print '(A,1X,ES12.5)', '  min mu: ', min_mu
+        ! print '(A,1X,ES12.5)', '  max mu: ', max_mu
+        ! print *, ''
+        ! print *, 'Maximum gradients |dW/dn|:'
+        ! print '(A,1X,4E12.5)', '  |drho/dn|, |du/dn|, |dv/dn|, |dT/dn| = ', max_dW
+        ! print *, ''
+        ! print *, 'Maximum viscous fluxes |Fv|:'
+        ! print '(A,1X,ES12.5)', '  |Fv_mass|:  ', max_Fv_mass
+        ! print '(A,1X,ES12.5)', '  |Fv_xmom|:  ', max_Fv_xmom
+        ! print '(A,1X,ES12.5)', '  |Fv_ymom|:  ', max_Fv_ymom
+        ! print '(A,1X,ES12.5)', '  |Fv_energy|:', max_Fv_energy
+        ! print *, '=============================================='
+        ! print *, ''
         
-    end subroutine viscflux
+    end subroutine viscFlux
 
-    !================================================================
-    ! SUTHERLAND'S LAW FOR TEMPERATURE-DEPENDENT VISCOSITY
-    !================================================================
-    function sutherland_law(T, T_ref, mu_ref) result(mu)
+    subroutine sutherland(T, mu)
         implicit none
-        real(8), intent(in) :: T, T_ref, mu_ref
-        real(8) :: mu
-        real(8), parameter :: S = 110.4d0  ! Sutherland constant for air (K)
+        real(8), intent(in)  :: T
+        real(8), intent(out) :: mu
+        real(8) :: mu_ref, T_ref, S
+        
+        mu_ref = 1.458d-6
+        T_ref = 273.15d0
+        S = 110.4d0
         
         mu = mu_ref * (T / T_ref)**1.5d0 * (T_ref + S) / (T + S)
         
-    end function sutherland_law
-
-    subroutine greengauss(U, ugrid, face, fconn, cconn, gamma, &
-                                  grad_u, grad_v, grad_T)
-        implicit none
-        type(UGridType), intent(in):: ugrid
-        type(FaceType), intent(in) :: face
-        type(FaceConn), intent(in) :: fconn
-        type(CellConn), intent(in) :: cconn
-        real(8), intent(in) :: U(4, ugrid%nc), gamma
-        real(8), intent(out) :: grad_u(2, ugrid%nc)  ! (du/dx, du/dy)
-        real(8), intent(out) :: grad_v(2, ugrid%nc)  ! (dv/dx, dv/dy)
-        real(8), intent(out) :: grad_T(2, ugrid%nc)  ! (dT/dx, dT/dy)
-        
-        integer :: ic, nf, nc, fL, fR, fT, fB, CL, CR
-        real(8) :: uL, vL, TL, uR, vR, TR, u_face, v_face, T_face
-        real(8) :: rL, rR, PL, PR, EL, ER
-        real(8) :: sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty
-        real(8) :: nx, ny, Sf, vol
-
-        nf = ugrid%nf
-        nc = ugrid%nc
-
-        ! Want grad_u, grad_v, grad_T
-        grad_u(:, :) = 0.0d0
-        grad_v(:, :) = 0.0d0
-        grad_T(:, :) = 0.0d0
-
-        ! Want to loop over cells, get face center values, multiply by area and normal vector of face
-        ! Thne add the contribution from each face on a cell, then divide by the cell volume
-
-        do ic = 1, nc
-            ! Get cell neighbors and volumes
-            fL = cconn%faceL(ic)
-            fR = cconn%faceR(ic)
-            fB = cconn%faceB(ic)
-            fT = cconn%faceT(ic)
-            vol = ugrid%vol(ic)
-
-            ! Initialize Gradients for each cell
-            sum_ux = 0.0d0
-            sum_uy = 0.0d0
-            sum_vx = 0.0d0
-            sum_vy = 0.0d0
-            sum_Tx = 0.0d0
-            sum_Ty = 0.0d0
-
-            call add_face_contribution(fL, ic, U, ugrid, face, fconn, gamma, &
-                                    sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
-            call add_face_contribution(fR, ic, U, ugrid, face, fconn, gamma, &
-                                    sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
-            call add_face_contribution(fB, ic, U, ugrid, face, fconn, gamma, &
-                                    sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
-            call add_face_contribution(fT, ic, U, ugrid, face, fconn, gamma, &
-                                    sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
-
-            ! Divide by volume
-            grad_u(1, ic) = sum_ux / vol
-            grad_u(2, ic) = sum_uy / vol
-            grad_v(1, ic) = sum_vx / vol
-            grad_v(2, ic) = sum_vy / vol
-            grad_T(1, ic) = sum_Tx / vol
-            grad_T(2, ic) = sum_Ty / vol
-        end do
-
-    end subroutine greengauss
-    
-    ! !================================================================
-    ! ! HELPER: Add face contribution to gradient
-    ! !================================================================
-    subroutine add_face_contribution(iface, ic, U, ugrid, face, fconn, gamma, &
-                                    sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty)
-        implicit none
-        type(UGridType), intent(in) :: ugrid
-        type(FaceType), intent(in) :: face
-        type(FaceConn), intent(in) :: fconn
-        integer, intent(in) :: iface, ic
-        real(8), intent(in) :: U(4, ugrid%nc), gamma
-        real(8), intent(inout) :: sum_ux, sum_uy, sum_vx, sum_vy, sum_Tx, sum_Ty
-        
-        integer :: CL, CR
-        real(8) :: nx, ny, Sf, u_face, v_face, T_face
-        real(8) :: rL, uL, vL, TL, PL, EL
-        real(8) :: rR, uR, vR, TR, PR, ER
-        
-        CL = fconn%CL(iface)
-        CR = fconn%CR(iface)
-        nx = face%nx(iface)
-        ny = face%ny(iface)
-        Sf = face%Sf(iface)
-        
-        ! Get left state
-        rL = U(1, CL)
-        uL = U(2, CL) / rL
-        vL = U(3, CL) / rL
-        EL = U(4, CL)
-        PL = (gamma - 1.0d0) * (EL - 0.5d0 * rL * (uL**2 + vL**2))
-        TL = PL / (287.0d0 * rL)
-        
-        if (CR > 0 .and. face%ftype(iface) == 0) then
-            ! Interior face - average
-            rR = U(1, CR)
-            uR = U(2, CR) / rR
-            vR = U(3, CR) / rR
-            ER = U(4, CR)
-            PR = (gamma - 1.0d0) * (ER - 0.5d0 * rR * (uR**2 + vR**2))
-            TR = PR / (287.0d0 * rR)
-            
-            u_face = 0.5d0 * (uL + uR)
-            v_face = 0.5d0 * (vL + vR)
-            T_face = 0.5d0 * (TL + TR)
-        else
-            rR = Ug(1, iface)
-            uR = Ug(2, iface) / rR
-            vR = Ug(3, iface) / rR
-            ER = Ug(4, iface)
-            PR = (gamma - 1.0d0) * (ER - 0.5d0 * rR * (uR**2 + vR**2))
-            TR = PR / (287.0d0 * rR)
-            
-            u_face = 0.5d0 * (uL + uR)
-            v_face = 0.5d0 * (vL + vR)
-            T_face = 0.5d0 * (TL + TR)
-            ! ! Boundary face
-            ! if (face%ftype(iface) == 10) then
-            !     ! Wall: u=v=0
-            !     u_face = 0.0d0
-            !     v_face = 0.0d0
-            !     T_face = TL
-            ! else
-            !     ! Other boundaries
-            !     u_face = uL
-            !     v_face = vL
-            !     T_face = TL
-            ! end if
-        end if
-        
-        ! Determine sign based on which cell we are
-        if (CL == ic) then
-            ! This is an outward-pointing face for cell ic
-            sum_ux = sum_ux + u_face * nx * Sf
-            sum_uy = sum_uy + u_face * ny * Sf
-            sum_vx = sum_vx + v_face * nx * Sf
-            sum_vy = sum_vy + v_face * ny * Sf
-            sum_Tx = sum_Tx + T_face * nx * Sf
-            sum_Ty = sum_Ty + T_face * ny * Sf
-        else
-            ! This is an inward-pointing face for cell ic
-            sum_ux = sum_ux - u_face * nx * Sf
-            sum_uy = sum_uy - u_face * ny * Sf
-            sum_vx = sum_vx - v_face * nx * Sf
-            sum_vy = sum_vy - v_face * ny * Sf
-            sum_Tx = sum_Tx - T_face * nx * Sf
-            sum_Ty = sum_Ty - T_face * ny * Sf
-        end if
-        
-    end subroutine add_face_contribution
-
-    !================================================================
-    ! IMPROVED VISCOUS FLUX WITH FULL GRADIENT CALCULATION
-    !================================================================
-    subroutine visc_fluxes_improved(U, ugrid, face, fconn, cconn, gamma, &
-                                   Re, Prandtl, T_inf, mu_inf, Fv, grad_u, grad_v, grad_T)
-        implicit none
-        type(UGridType), intent(in) :: ugrid
-        type(FaceType), intent(in)  :: face
-        type(FaceConn), intent(in)  :: fconn
-        type(CellConn), intent(in)  :: cconn
-        real(8), intent(in)  :: U(4, ugrid%nc)
-        real(8), intent(in)  :: gamma, Re, Prandtl, T_inf, mu_inf
-        real(8), intent(in)  :: grad_u(2, ugrid%nc)
-        real(8), intent(in)  :: grad_v(2, ugrid%nc)
-        real(8), intent(in)  :: grad_T(2, ugrid%nc)
-        real(8), intent(out) :: Fv(4, ugrid%nf)
-        
-        integer :: i, nf, CL, CR
-        real(8) :: nx, ny, Sf
-        real(8) :: dudx, dudy, dvdx, dvdy, dTdx, dTdy
-        real(8) :: tau_xx, tau_yy, tau_xy, q_x, q_y
-        real(8) :: cp, cv, k_thermal, mu_face, T_face, u_face, v_face
-        real(8) :: rL, uL, vL, TL, PL, EL, muL
-        real(8) :: rR, uR, vR, TR, PR, ER, muR
-        
-        cv = 1.0d0 / (gamma * (gamma - 1.0d0))
-        cp = gamma * cv
-        
-        nf = ugrid%nf
-        Fv(:,:) = 0.0d0
-        
-        do i = 1, nf
-            CL = fconn%CL(i)
-            CR = fconn%CR(i)
-            
-            nx = face%nx(i)
-            ny = face%ny(i)
-            Sf = face%Sf(i)
-            
-            ! Get cell-centered gradients
-            if (CR > 0 .and. face%ftype(i) == 0) then
-                ! Average gradients at face
-                dudx = 0.5d0 * (grad_u(1, CL) + grad_u(1, CR))
-                dudy = 0.5d0 * (grad_u(2, CL) + grad_u(2, CR))
-                dvdx = 0.5d0 * (grad_v(1, CL) + grad_v(1, CR))
-                dvdy = 0.5d0 * (grad_v(2, CL) + grad_v(2, CR))
-                dTdx = 0.5d0 * (grad_T(1, CL) + grad_T(1, CR))
-                dTdy = 0.5d0 * (grad_T(2, CL) + grad_T(2, CR))
-                
-                ! Average properties
-                rL = U(1, CL)
-                uL = U(2, CL) / rL
-                vL = U(3, CL) / rL
-                EL = U(4, CL)
-                PL = (gamma - 1.0d0) * (EL - 0.5d0 * rL * (uL**2 + vL**2))
-                TL = PL / rL
-                muL = sutherland_law(TL, T_inf, mu_inf)
-                
-                rR = U(1, CR)
-                uR = U(2, CR) / rR
-                vR = U(3, CR) / rR
-                ER = U(4, CR)
-                PR = (gamma - 1.0d0) * (ER - 0.5d0 * rR * (uR**2 + vR**2))
-                TR = PR / rR
-                muR = sutherland_law(TR, T_inf, mu_inf)
-                
-                u_face = 0.5d0 * (uL + uR)
-                v_face = 0.5d0 * (vL + vR)
-                T_face = 0.5d0 * (TL + TR)
-                mu_face = 0.5d0 * (muL + muR)
-                
-            else if (face%ftype(i) == 10) then
-                ! Wall boundary
-                dudx = grad_u(1, CL)
-                dudy = grad_u(2, CL)
-                dvdx = grad_v(1, CL)
-                dvdy = grad_v(2, CL)
-                dTdx = grad_T(1, CL)
-                dTdy = grad_T(2, CL)
-                
-                rL = U(1, CL)
-                uL = U(2, CL) / rL
-                vL = U(3, CL) / rL
-                EL = U(4, CL)
-                PL = (gamma - 1.0d0) * (EL - 0.5d0 * rL * (uL**2 + vL**2))
-                TL = PL / rL
-                
-                u_face = 0.0d0
-                v_face = 0.0d0
-                T_face = TL
-                mu_face = sutherland_law(TL, T_inf, mu_inf)
-            else
-                cycle
-            end if
-            
-            ! Stress tensor
-            tau_xx = mu_face * (2.0d0 * dudx - (2.0d0/3.0d0) * (dudx + dvdy))
-            tau_yy = mu_face * (2.0d0 * dvdy - (2.0d0/3.0d0) * (dudx + dvdy))
-            tau_xy = mu_face * (dudy + dvdx)
-            
-            ! Heat flux
-            k_thermal = mu_face * cp / Prandtl
-            q_x = -k_thermal * dTdx
-            q_y = -k_thermal * dTdy
-            
-            ! Viscous flux
-            Fv(1, i) = 0.0d0
-            Fv(2, i) = (tau_xx * nx + tau_xy * ny) * Sf / Re
-            Fv(3, i) = (tau_xy * nx + tau_yy * ny) * Sf / Re
-            Fv(4, i) = (u_face * tau_xx + v_face * tau_xy + q_x) * nx * Sf / Re + &
-                      (u_face * tau_xy + v_face * tau_yy + q_y) * ny * Sf / Re
-        end do
-        
-    end subroutine visc_fluxes_improved
+    end subroutine sutherland
 
 end module visc_fluxes
