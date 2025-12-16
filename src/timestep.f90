@@ -86,7 +86,7 @@ module timestep
 
     ! end subroutine
 
-    subroutine implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, deltaU, RHS, gamma, E_mat)
+    subroutine implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, deltaU, RHS, gamma, E_mat, iflux)
         implicit none
 
         ! ---- arguments ----
@@ -102,7 +102,7 @@ module timestep
         real(8), intent(in)         :: gamma
 
         ! ---- locals ----
-        integer :: i, nc, nf, info
+        integer :: i, nc, nf, info, iflux
         integer :: k, kmax
         integer :: fL, fR, fT, fB
         integer :: CL, CR, CB, CT
@@ -131,7 +131,7 @@ module timestep
         kmax = 3
 
         ! build coefficient matrices (this routine should fill C_matrix(:,:,i))
-        call build_coefficient_matrices(ugrid, face, cconn, Ap, dt, C_matrix)
+        call build_coefficient_matrices(ugrid, face, cconn, Ap, dt, C_matrix, iflux)
         ! If build_coefficient_matrices returns inverses already in C_matrix then good.
         ! If it returns raw diagonal blocks, you may need to invert them here (use small 4x4 solver).
 
@@ -202,7 +202,7 @@ module timestep
     end subroutine implicit_timestep
 
 
-    subroutine build_coefficient_matrices(ugrid, face, cconn, Ap, dt, C_matrix)
+    subroutine build_coefficient_matrices(ugrid, face, cconn, Ap, dt, C_matrix, iflux)
         ! Build diagonal coefficient matrix C for each cell
         ! C = (V/dt)*I + sum of A+ contributions from all faces
         use makegrid
@@ -214,7 +214,7 @@ module timestep
         real(8), intent(in)         :: Ap(4,4,ugrid%nf), dt
         real(8), intent(out)        :: C_matrix(4,4,ugrid%nc)
         
-        integer :: j, k, fL, fR, fT, fB
+        integer :: j, k, fL, fR, fT, fB, iflux
         real(8) :: vol, identity(4,4), Sf_val
         
         ! E_mat(4,4,ugrid%nf) is indexed from nif+1 to nf
@@ -238,16 +238,28 @@ module timestep
             fB = cconn%faceB(j)
             fT = cconn%faceT(j)
             
-            Sf_val = face%Sf(fL)            
+            Sf_val = face%Sf(fL)     
+            if (iflux == 2) then
+                Sf_val = Sf_val * 1.5d0    
+            end if       
             C_matrix(:,:,j) = C_matrix(:,:,j) + Ap(:,:,fL) * Sf_val
             
             Sf_val = face%Sf(fR)
+            if (iflux == 2) then
+                Sf_val = Sf_val * 1.5d0    
+            end if       
             C_matrix(:,:,j) = C_matrix(:,:,j) + Ap(:,:,fR) * Sf_val
             
             Sf_val = face%Sf(fB)
+            if (iflux == 2) then
+                Sf_val = Sf_val * 1.5d0    
+            end if       
             C_matrix(:,:,j) = C_matrix(:,:,j) + Ap(:,:,fB) * Sf_val
             
             Sf_val = face%Sf(fT)
+            if (iflux == 2) then
+                Sf_val = Sf_val * 1.5d0    
+            end if       
             C_matrix(:,:,j) = C_matrix(:,:,j) + Ap(:,:,fT) * Sf_val
             
         end do

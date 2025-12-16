@@ -449,7 +449,7 @@ contains
         kmax = 50                    ! Max iterations for Newton's method
         
         ! Fine mesh region (near wall)
-        Nyfm = Ny / 2                ! Number of cells in fine mesh
+        Nyfm = Ny / 2             ! Number of cells in fine mesh
         yfm = 0.008d0                ! Height of fine mesh region
         dymin = 1.0d-6  ! Target first cell height
         y1 = 0.0d0                   ! Starting y-coordinate (wall)

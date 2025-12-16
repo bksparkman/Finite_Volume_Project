@@ -2,6 +2,7 @@ program FVM_Project
     use makegrid
     use initial_cond
     use TwoD_SS
+    use visc_fluxes
     use timestep
     use postpar
     implicit none
@@ -13,9 +14,9 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=300, Ny=10, nc
+    integer              :: Nx=50, Ny=50, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
-    real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
+    real(8), parameter   :: Lx = 1.0d0, Ly = 0.1d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
     character(len=100)   :: gridfile, ifacefile, jfacefile, cellfile
 
@@ -46,6 +47,11 @@ program FVM_Project
     ! Random initialization
     integer              :: i,j
     integer, allocatable :: ftype_i(:,:), ftype_j(:,:), zn_i(:,:), zn_j(:,:)
+        
+    ! Add these arrays for viscous fluxes
+    real(8), allocatable :: Fv(:,:)           ! Viscous fluxes
+    real(8), allocatable :: res_visc(:,:)     ! Viscous residual
+    integer              :: ivisc             ! 0=inviscid, 1=viscous
 
     ! Flow Parameters
     gamma   = 1.4d0 
@@ -64,7 +70,7 @@ program FVM_Project
     ! 1 for Ramp
     ! 2 for Cylinder
     ! Mach numbers set in initialization
-    tflag    = 2
+    tflag    = 1
     ! 1 for Explicit Euler
     ! 2 for Implicit
     ! 3 for RK3
@@ -76,10 +82,13 @@ program FVM_Project
     ! 0=none, 1=minmod, 2=vanLeer, 3=superbee
     iflux     = 1
     ! 1=first-order, 2=second-order
+    ivisc     = 1
+    ! 0=inviscid, 1=viscous
+
     
     time        = 0.0d0
     CFL         = 0.9d0
-    nstop       = 10000
+    nstop       = 100000
     nplot       = 500  ! Write output every 50 iterations
 
     if (gridflag == 1) then
@@ -182,7 +191,7 @@ program FVM_Project
     print *, 'Number of cells = ', ugrid%nc
     print *, 'Number of faces = ', ugrid%nf
 
-    dx      = (minval(ugrid%vol(:)))
+    dx      = (minval(ugrid%vol(:)))*100
 
     nc      = ugrid%nc
     print *, "Minimum cell volume is ", dx
@@ -194,65 +203,81 @@ program FVM_Project
 
     call implicit_BC(ugrid, face, fconn, cconn, E_mat)
 
+    ! Allocate viscous arrays
+    if (ivisc == 1) then
+        allocate(Fv(4, ugrid%nf))
+        allocate(res_visc(4, ugrid%nc))
+    end if
+    
+    ! ============================================
+    ! MAIN TIME-STEPPING LOOP
+    ! ============================================
     do i = 1, nstop
         U_old(:,:) = U(:,:)
         rho_residual(:) = 0.0d0
-
+        
         ! Compute timestep
         call compute_timestep(dx, CFL, gamma, U, dt, ugrid)
         time = time + dt
-
+        
         if (tflag == 1) then
             ! ============================================
-            ! EXPLICIT EULER
+            ! EXPLICIT EULER with Viscous Fluxes
             ! ============================================
+            
+            ! Step 1: Compute inviscid ghost cells
             call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
             
+            ! Step 2: Compute inviscid fluxes
             if (iuem == 0) then
                 call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
             elseif (iuem == 1) then
                 call MSW1_MUSCL(U, gamma, ugrid, face, fconn, fneigh, F, M, Ug, Ap, Am, &
                             lim, iflux)
             end if
-
+            
+            ! Step 3: Compute inviscid residual
             call update_solution(U, F, ugrid, face, fconn, res)
             
+            ! Step 4: Compute viscous fluxes (SEPARATE from inviscid)
+            if (ivisc == 1) then
+                call compute_viscous_fluxes(U, gamma, ugrid, face, fconn, cconn, Fv, M)
+                
+                ! Step 5: Compute viscous residual
+                call update_solution(U, Fv, ugrid, face, fconn, res_visc)
+                
+                ! Step 6: SUBTRACT viscous contribution (convention)
+                res(:,:) = res(:,:) - res_visc(:,:)
+            end if
+            
+            ! Step 7: Update solution
             do j = 1, nc
                 rho_residual(j) = rho_residual(j) + res(1,j)**2 / ugrid%vol(j)
             end do
             
             rho_residual_L2(i) = sqrt(sum(rho_residual))
-
+            
             do j = 1, nc
                 U(:,j) = U(:,j) + dt / ugrid%vol(j) * res(:,j)
             end do
             
         elseif (tflag == 2) then
             ! ============================================
-            ! IMPLICIT
+            ! IMPLICIT with Viscous Fluxes
             ! ============================================
+            
+            ! Ramp up CFL for implicit
             if (i == 200) then
                 CFL = 2.0d0
             elseif (i == 400) then
                 CFL = 10.0d0
-            elseif (i == 600) then
-                CFL = 25.0d0
-            elseif (i == 800) then
-                CFL = 40.0d0
-            elseif (i == 1000) then
-                CFL = 50.0d0
-            elseif (i == 1200) then
-                CFL = 60.0d0
-            elseif (i == 1500) then
-                CFL = 75.0d0
-            ! elseif (i == 2000) then
-            !     CFL = 100.0d0
-            ! elseif (i == 2500) then
-            !     CFL = 125.0d0
+            ! ... etc
             end if
             
+            ! Step 1: Inviscid ghost cells
             call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
             
+            ! Step 2: Inviscid fluxes
             if (iuem == 0) then
                 call MSW1(U, gamma, ugrid, face, fconn, F, M, Ug, Ap, Am)
             elseif (iuem == 1) then
@@ -260,25 +285,35 @@ program FVM_Project
                             lim, iflux)
             end if
             
+            ! Step 3: Inviscid residual
             call update_solution(U, F, ugrid, face, fconn, res)
             
+            ! Step 4: Viscous fluxes (SEPARATE BCs)
+            if (ivisc == 1) then
+                call compute_viscous_fluxes(U, gamma, ugrid, face, fconn, cconn, Fv,M)
+                call update_solution(U, Fv, ugrid, face, fconn, res_visc)
+                res(:,:) = res(:,:) - res_visc(:,:)
+            end if
+            
+            ! Step 5: Residual for monitoring
             do j = 1, nc
                 rho_residual(j) = rho_residual(j) + res(1,j)**2 / ugrid%vol(j)
             end do
-            
             rho_residual_L2(i) = sqrt(sum(rho_residual))
             
+            ! Step 6: Implicit update
             call implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, &
-                                deltaU, res, gamma, E_mat)
-
+                                deltaU, res, gamma, E_mat, ivisc)
+            
+            ! Step 7: Apply update
             U(:,:) = U(:,:) + deltaU(:,:)
             
         elseif (tflag == 3) then
             ! ============================================
-            ! RK3 (Third-order Runge-Kutta)
-            ! RK3_step handles all flux computations internally
+            ! RK3 with Viscous Fluxes
             ! ============================================
-                    ! Stage 1: U1 = U^n + dt * L(U^n)
+            
+            ! Stage 1
             call makeghosts(ugrid, face, fconn, U, gamma, Ug, M, r0, P0, T0)
             
             if (iuem == 0) then
@@ -289,11 +324,17 @@ program FVM_Project
             
             call update_solution(U, F, ugrid, face, fconn, res)
             
+            if (ivisc == 1) then
+                call compute_viscous_fluxes(U, gamma, ugrid, face, fconn, cconn, Fv,M)
+                call update_solution(U, Fv, ugrid, face, fconn, res_visc)
+                res(:,:) = res(:,:) - res_visc(:,:)
+            end if
+            
             do j = 1, nc
                 U1(:,j) = U(:,j) + dt / ugrid%vol(j) * res(:,j)
             end do
             
-            ! Stage 2: U2 = (3/4)*U^n + (1/4)*U1 + (1/4)*dt*L(U1)
+            ! Stage 2
             call makeghosts(ugrid, face, fconn, U1, gamma, Ug, M, r0, P0, T0)
             
             if (iuem == 0) then
@@ -304,11 +345,17 @@ program FVM_Project
             
             call update_solution(U1, F, ugrid, face, fconn, res)
             
+            if (ivisc == 1) then
+                call compute_viscous_fluxes(U1, gamma, ugrid, face, fconn, cconn, Fv,M)
+                call update_solution(U1, Fv, ugrid, face, fconn, res_visc)
+                res(:,:) = res(:,:) - res_visc(:,:)
+            end if
+            
             do j = 1, nc
                 U2(:,j) = 0.75d0*U(:,j) + 0.25d0*U1(:,j) + 0.25d0*dt / ugrid%vol(j) * res(:,j)
             end do
             
-            ! Stage 3: U^(n+1) = (1/3)*U^n + (2/3)*U2 + (2/3)*dt*L(U2)
+            ! Stage 3
             call makeghosts(ugrid, face, fconn, U2, gamma, Ug, M, r0, P0, T0)
             
             if (iuem == 0) then
@@ -319,19 +366,24 @@ program FVM_Project
             
             call update_solution(U2, F, ugrid, face, fconn, res)
             
+            if (ivisc == 1) then
+                call compute_viscous_fluxes(U2, gamma, ugrid, face, fconn, cconn, Fv,M)
+                call update_solution(U2, Fv, ugrid, face, fconn, res_visc)
+                res(:,:) = res(:,:) - res_visc(:,:)
+            end if
+            
             do j = 1, nc
                 U_new(:,j) = (1.0d0/3.0d0)*U(:,j) + (2.0d0/3.0d0)*U2(:,j) + &
                             (2.0d0/3.0d0)*dt / ugrid%vol(j) * res(:,j)
             end do
-
+            
             U(:,:) = U_new(:,:)
             
-            ! Compute residual for monitoring (using final residual from stage 3)
+            ! Compute residual for monitoring
             rho_residual(:) = 0.0d0
             do j = 1, nc
                 rho_residual(j) = res(1,j)**2 / ugrid%vol(j)
             end do
-
             rho_residual_L2(i) = sqrt(sum(rho_residual))
         end if
         
