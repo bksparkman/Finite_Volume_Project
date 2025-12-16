@@ -14,7 +14,7 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=50, Ny=50, nc
+    integer              :: Nx=50, Ny=25, nc
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.1d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -60,7 +60,7 @@ program FVM_Project
     T0      = P0 / (r0 * 287)
     !M       = 2.5d0
 
-    gridflag = 4
+    gridflag = 2
     ! 1 for rectangular, uniform grid
     ! 2 for Ramp
     ! 3 for Cylinder
@@ -82,7 +82,7 @@ program FVM_Project
     ! 0=none, 1=minmod, 2=vanLeer, 3=superbee
     iflux     = 1
     ! 1=first-order, 2=second-order
-    ivisc     = 1
+    ivisc     = 0
     ! 0=inviscid, 1=viscous
 
     
@@ -191,7 +191,7 @@ program FVM_Project
     print *, 'Number of cells = ', ugrid%nc
     print *, 'Number of faces = ', ugrid%nf
 
-    dx      = (minval(ugrid%vol(:)))*100
+    dx      = (minval(ugrid%vol(:)))*50
 
     nc      = ugrid%nc
     print *, "Minimum cell volume is ", dx
@@ -271,6 +271,12 @@ program FVM_Project
                 CFL = 2.0d0
             elseif (i == 400) then
                 CFL = 10.0d0
+            elseif (i == 600) then
+                CFL = 30.0d0
+            elseif (i == 800) then
+                CFL = 50.0d0
+            elseif (i == 1000) then
+                CFL = 100.0d0
             ! ... etc
             end if
             
@@ -303,7 +309,7 @@ program FVM_Project
             
             ! Step 6: Implicit update
             call implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, &
-                                deltaU, res, gamma, E_mat, ivisc)
+                                deltaU, res, gamma, E_mat, iflux, ivisc)
             
             ! Step 7: Apply update
             U(:,:) = U(:,:) + deltaU(:,:)

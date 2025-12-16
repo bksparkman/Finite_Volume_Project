@@ -79,21 +79,9 @@ contains
             else
                 Ucll(:) = U(:, CLL)
             endif
-            rLL      = Ucll(1)
-            uvelLL   = Ucll(2) / rLL
-            vvelLL   = Ucll(3) / rLL
-            velmagLL = sqrt(uvelLL**2 + vvelLL**2)
-            eLL      = Ucll(4)
-            PLL      = (gamma - 1.0d0) * (eLL - 0.5d0 * rLL * velmagLL**2)
             
             ! Left cell (L) - Always live
             Ucl(:)   = U(:,CL)
-            rL       = Ucl(1)
-            uvelL    = Ucl(2) / rL
-            vvelL    = Ucl(3) / rL
-            velmagL  = sqrt(uvelL**2 + vvelL**2)
-            eL       = Ucl(4)
-            PL       = (gamma - 1.0d0) * (eL - 0.5d0 * rL * velmagL**2)
             
             ! Right cell (R)
             if (Cr .lt. 1) then
@@ -101,13 +89,7 @@ contains
             else
                 Ucr(:)  = U(:,CR)
             endif
-            rR       = Ucr(1)
-            uvelR    = Ucr(2) / rR
-            vvelR    = Ucr(3) / rR
-            velmagR  = sqrt(uvelR**2 + vvelR**2)
-            eR       = Ucr(4)
-            PR       = (gamma - 1.0d0) * (eR - 0.5d0 * rR * velmagR**2)
-            
+
             ! Right-Right cell (RR)
             if (CRR .lt. 1) then
                 Ucrr(:)  = Ug(:,i)     ! If R cell doesn't exist, RR won't. Set to ghost at R
@@ -116,12 +98,6 @@ contains
             else 
                 Ucrr(:)  = U(:,CRR)
             endif
-            rRR      = Ucrr(1)
-            uvelRR   = Ucrr(2) / rRR
-            vvelRR   = Ucrr(3) / rRR
-            velmagRR = sqrt(uvelRR**2 + vvelRR**2)
-            eRR      = Ucrr(4)
-            PRR      = (gamma - 1.0d0) * (eRR - 0.5d0 * rRR * velmagRR**2)
 
             ! Initialize slopes
             deltaL = 0.0d0

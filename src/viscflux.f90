@@ -19,14 +19,15 @@ contains
         type(FaceType), intent(in)  :: face
         type(FaceConn), intent(in)  :: fconn
         type(CellConn), intent(in)  :: cconn
-        real(8), intent(in)         :: U(4, ugrid%nc), gamma
+        real(8), intent(in)         :: U(4, ugrid%nc), gamma, M
         real(8), intent(out)        :: Fv(4, ugrid%nf)
         
         ! Local variables
         real(8), allocatable :: W(:,:)          ! Primitive viscous variables [rho, u, v, T]
         real(8) :: WL(4), WR(4), Wface(4), dW(4)
+        real(8) :: gxc(2)
         real(8) :: Mprime(4,4), delta_n
-        real(8) :: nx, ny, M
+        real(8) :: nx, ny
         integer :: i, CL, CR, nf
         
         nf = ugrid%nf
@@ -37,7 +38,7 @@ contains
         
         ! Convert conserved to viscous primitive variables for all cells
         call cons2visc_prim(U, gamma, ugrid, W)
-        
+
         !===========================================================
         ! Loop over all faces
         !===========================================================
@@ -46,6 +47,8 @@ contains
             ny = face%ny(i)
             CL = fconn%CL(i)
             CR = fconn%CR(i)
+
+            gxc(:) = 0.0d0
             
             !-------------------------------------------------------
             ! INTERIOR FACE: Both CL and CR exist
@@ -77,7 +80,7 @@ contains
                 WL(:) = W(:, CL)
                 
                 ! Get ghost cell state based on BC type
-                call viscous_BC(WL, face%zn(i), WR, i, M, ugrid)
+                call viscous_BC(WL, face%zn(i), WR, i, M, ugrid, face)
                 
                 ! Average for coefficients
                 Wface(:) = 0.5d0 * (WL(:) + WR(:))
@@ -86,8 +89,10 @@ contains
                 dW(:) = WR(:) - WL(:)
                 
                 ! For boundary faces, use same distance as adjacent interior face
+                gxc(1) = 2.0d0 * face%fcx(i) - ugrid%xce(1, CL)
+                gxc(2) = 2.0d0 * face%fcy(i) - ugrid%xce(2, CL)
                 ! Simple approximation: use characteristic cell size
-                delta_n = sqrt(ugrid%vol(CL))
+                delta_n = sqrt((gxc(1) - ugrid%xce(1, CL)) ** 2 + (gxc(2) - ugrid%xce(2, CL)) ** 2)
                 
                 ! Form M' and compute flux
                 call form_Mprime(Wface, gamma, nx, ny, Mprime)
@@ -227,78 +232,68 @@ contains
     ! Viscous boundary conditions
     ! Sets ghost cell state based on BC type
     !================================================================
-    subroutine viscous_BC(WL, zone, WG, faceID, M, ugrid) 
+    subroutine viscous_BC(WL, zone, WG, faceID, M, ugrid, face)
         implicit none
         type(UGridType), intent(in) :: ugrid
-        real(8), intent(in)  :: WL(4)      ! Left cell primitive variables
-        integer, intent(in)  :: zone       ! BC type (1=inflow, 2=outflow, 3=no-slip wall, 4=slip wall)
-        real(8), intent(out) :: WG(4)      ! Ghost cell primitive variables
-        integer, intent(in) :: faceID
-        real(8), intent(in) :: M
+        type(FaceType), intent(in)  :: face
+        real(8), intent(in)  :: WL(4)
+        integer, intent(in)  :: zone
+        real(8), intent(out) :: WG(4)
+        integer, intent(in)  :: faceID
+        real(8), intent(in)  :: M
 
-        !========================
-        ! Added declarations
-        !========================
         real(8) :: rho_L, u_L, v_L, T_L
         real(8) :: T_wall, r0, P0
-        real(8) :: u_in, UVG(4)
-        real(8) :: nx, ny, un, ut, un_g, ut_g, u_g, v_g, rho_g
-        real(8), parameter :: gamma = 1.4
-        !========================
+        real(8) :: u_in
+        real(8) :: nx, ny, un, ut, un_g, ut_g, u_g, v_g
 
-        ! Extract left cell values
+        ! Extract left cell primitive
         rho_L = WL(1)
-        u_L = WL(2)
-        v_L = WL(3)
-        T_L = WL(4)
+        u_L   = WL(2)
+        v_L   = WL(3)
+        T_L   = WL(4)
 
-        r0      = 0.1d0
-        P0      = 1.0d5
+        r0 = 0.1d0
+        P0 = 1.0d5
+        T_wall = 300.0d0
 
-        if (zone == 1) then
-            ! INFLOW
-            u_in = M * sqrt(gamma * P0 / r0)
-            UVG(1) = r0
-            UVG(2) = r0 * u_in
-            UVG(3) = 0.0d0
-            UVG(4) = P0 / (gamma - 1) + 0.5d0 * r0 * u_in*u_in
+        select case (zone)
+        case (1)  ! Inflow
+            u_in = M * sqrt(1.4d0 * P0 / r0)
+            WG(1) = r0
+            WG(2) = r0 * u_in
+            WG(3) = 0.0d0
+            WG(4) = P0 / (1.4d0-1.0d0) + 0.5d0 * r0 * u_in*u_in
 
-            call cons2visc_prim(UVG(:), gamma, ugrid, WG)
-
-        elseif (zone == 2) then
-            ! OUTFLOW: Zero gradient
+        case (2)  ! Outflow
             WG(:) = WL(:)
 
-        elseif (zone == 3) then
-            ! ISOTHERMAL WALL
-            T_wall = 300.0d0
-            WG(1) = rho_L * (2.0d0 * T_L / T_wall - 1.0d0)
+        case (3)  ! Isothermal no-slip wall
+            WG(1) = rho_L * (2.0d0*T_L/T_wall - 1.0d0)  ! avoid negative density
             WG(2) = -u_L
             WG(3) = -v_L
-            WG(4) = 2.0d0 * T_wall - T_L
+            WG(4) = T_wall
 
-        elseif (zone == 4) then
-            ! Slip Wall
-            nx = 0.0d0
-            ny = 1.0d0
+        case (4)  ! Slip wall
+            nx = face%nx(faceID)
+            ny = face%ny(faceID)
             un = u_L*nx + v_L*ny
             ut = -u_L*ny + v_L*nx
             un_g = -un
             ut_g = ut
             u_g = un_g*nx - ut_g*ny
             v_g = un_g*ny + ut_g*nx
-            rho_g = rho_L
-            WG(1) = rho_g
+            WG(1) = rho_L
             WG(2) = u_g
             WG(3) = v_g
             WG(4) = T_L
 
-        else
+        case default
             WG(:) = WL(:)
-        end if
-
+        end select
     end subroutine viscous_BC
 
+    
     !================================================================
     ! Implicit viscous flux update
     ! Computes delta_Fv = M'/dn * N * (delta_U_R - delta_U_L)

@@ -1,6 +1,7 @@
 module timestep
     use makegrid
     use TwoD_SS
+    use visc_fluxes
     implicit none
 
     contains
@@ -86,7 +87,7 @@ module timestep
 
     ! end subroutine
 
-    subroutine implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, deltaU, RHS, gamma, E_mat, iflux)
+    subroutine implicit_timestep(ugrid, face, fconn, cconn, U, Ug, M, dt, Ap, Am, deltaU, RHS, gamma, E_mat, iflux, ivisc)
         implicit none
 
         ! ---- arguments ----
@@ -102,13 +103,13 @@ module timestep
         real(8), intent(in)         :: gamma
 
         ! ---- locals ----
-        integer :: i, nc, nf, info, iflux
+        integer :: i, nc, nf, info, iflux, ivisc
         integer :: k, kmax
         integer :: fL, fR, fT, fB
         integer :: CL, CR, CB, CT
         real(8), allocatable :: dU_old(:,:), dU_new(:,:), F_imp(:,:)
         real(8), allocatable :: C_matrix(:,:,:), Cinv(:,:,:)
-        real(8) :: off_diagonal_terms(4)
+        real(8) :: off_diagonal_terms(4), W(4)
 
         nc = ugrid%nc
         nf = ugrid%nf
@@ -175,6 +176,10 @@ module timestep
                     off_diagonal_terms = off_diagonal_terms + face%Sf(fB) * matmul( Am(:,:,fB), dU_old(:,CB) )
                 elseif (fB > 0 .and. CB > 0 .and. face%ftype(fB) .ne. 0) then
                     off_diagonal_terms = off_diagonal_terms + face%Sf(fB) * matmul(Am(:,:,fB), matmul(E_mat(:,:,fB), dU_old(:,i)))
+                    if (face%ftype(fB) .eq. 1 .and. ivisc .eq. 1) then
+                        ! No-slip bottom wall. Need to fold Implicit viscous terms in
+                        call cons2visc_prim(U, gamma, ugrid, W)
+                    end if
                 end if
 
                 ! Apply coefficient matrix for this cell: C_matrix(:,:,i) must be 4x4
