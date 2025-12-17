@@ -96,8 +96,8 @@ contains
                 end if
                 
                 ! Reconstruct left and right states at face
-                UL(:,i) = U(:,CL) + 0.25d0*phi(:)*((1.0d0-kappa)*deltaL(:) + (1.0d0+kappa)*delta_face(:))
-                UR(:,i) = U(:,CR) - 0.25d0*phi(:)*((1.0d0+kappa)*delta_face(:) + (1.0d0-kappa)*deltaR(:))
+                UL(:,i) = U(:,CL) + 0.5d0*phi(:)*(deltaL(:) + delta_face(:))
+                UR(:,i) = U(:,CR) - 0.5d0*phi(:)*(delta_face(:) + deltaR(:))
                 
                 ! CRITICAL: Ensure physical values (positive density and pressure)
                 call enforce_physical_bounds(UL(:,i), U(:,CL), rho_min, P_min)
