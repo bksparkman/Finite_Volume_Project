@@ -13,7 +13,8 @@ program FVM_Project
     type(CellConn)       :: cconn
     type(FaceConn)       :: fconn
     type(FaceNeighbors)  :: fneigh
-    integer              :: Nx=50, Ny=25, nc
+    integer              :: Nx=200, Ny=100, nc
+    character(len=100)   :: conv_fname='Ramp_Exp00100.dat'
     real(8)              :: rampangle = 15.0d0, Rcyl, Rox, Roy, theta, stretchFactor
     real(8), parameter   :: Lx = 1.0d0, Ly = 0.25d0
     real(8), allocatable :: x(:,:), y(:,:), xc(:,:), yc(:,:), cell_vol(:,:), xce(:,:)
@@ -62,7 +63,7 @@ program FVM_Project
     ! 1 for Ramp
     ! 2 for Cylinder
     ! Mach numbers set in initialization
-    tflag    = 2
+    tflag    = 1
     ! 1 for Explicit
     ! 2 for Implicit
 
@@ -76,7 +77,7 @@ program FVM_Project
     
     time        = 0.0d0
     CFL         = .9d0
-    nstop       = 50000
+    nstop       = 100000
     nplot       = 500  ! Write output every 50 iterations
 
     if (gridflag == 1) then
@@ -171,7 +172,7 @@ program FVM_Project
     print *, 'Number of cells = ', ugrid%nc
     print *, 'Number of faces = ', ugrid%nf
 
-    dx      = minval(ugrid%vol(:))
+    dx      = 10*minval(ugrid%vol(:))
     nc      = ugrid%nc
     print *, "Minimum cell volume is ", dx
     print *, "Number of cells is ",     nc
@@ -185,17 +186,21 @@ program FVM_Project
     do i = 1, nstop
         U_old(:,:) = U(:,:)
         rho_residual(:) = 0.0d0
-        if (i == 200) then
-            CFL = 3.0d0
-        elseif (i == 400) then
-            CFL = 5.0d0
+        ! if (i == 200) then
+        !     CFL = 2.0d0
+        ! elseif (i == 400) then
+        !     CFL = 10.0d0
         ! ! elseif (i == 600) then
-        ! !     CFL = 40.0d0
+        ! !     CFL = 15.0d0
         ! ! elseif (i == 800) then
-        ! !     CFL = 60.0d0
+        ! !     CFL = 10.0d0
         ! ! elseif (i == 1000) then
-        ! !     CFL = 100.0d0
-        end if
+        ! ! ! !     CFL = 15.0d0
+        ! ! elseif (i == 1400) then
+        ! !     CFL = 20.0d0
+        ! ! ! elseif (i == 1400) then
+        ! !     CFL = 25.0d0
+        ! end if
 
         call compute_timestep(dx, CFL, gamma, U, dt, ugrid)
 
@@ -248,7 +253,7 @@ program FVM_Project
             print *, '  --> Output written at iteration ', i
         end if
         
-        if (rho_residual_L2(i) < ((1.0d-6)*rho_residual_L2(1))) then
+        if (rho_residual_L2(i) < ((1.0d-6))) then
             print *, 'Converged after ', i, ' iterations.'
             
             ! Write final converged solution
@@ -263,6 +268,15 @@ program FVM_Project
         end if
 
     end do
+
+    ! Write residual history to file
+    open(20, file=conv_fname, status='replace', action='write')
+    write(20, '(A)') '# Iteration    L2_Residual'
+    do j = 1, i-1  ! i-1 because loop index i is one past the last iteration
+        write(20, '(I8, E20.10)') j, rho_residual_L2(j)
+    end do
+    close(20)
+    print *, 'Residual history written to ', conv_fname
 
     ! Close animation file
     call tecplot_close()
